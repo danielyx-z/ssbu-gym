@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ssbu-gym"
+version = "0.1.0.dev0"
+description = "Gymnasium environment and competition kit for the SSBU recomp"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["gymnasium>=1.0", "numpy>=1.24"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ssbu_gym = ["memory/*.json", "extra/*.json", "scripts/*.sh"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[project.scripts]
+ssbu-gym-view = "ssbu_gym.scripts.live_view:main"
+ssbu-gym-wait-live = "ssbu_gym.scripts.wait_live:main"
+ssbu-gym-verify = "ssbu_gym.scripts.verify_live_state:main"
+ssbu-gym-probe = "ssbu_gym.memory.probe:main"
