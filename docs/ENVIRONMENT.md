@@ -119,20 +119,21 @@ the match runner against the CPU, and the sample submission playing a fight.
 | Part | State |
 |---|---|
 | Policy against the CPU: launch, menus, lockstep, pads, reset, scoring, match runner, sample submission | **works on the real game** (10 live tests) |
-| Policy against policy (two human fighters, one pad each) | **does not work yet**, see below |
+| Policy against policy (two human fighters, one pad each) | **does not work yet**: controllers join, the match does not start, see below |
 | Menu walk | works; a launch fails and is retried about 1 time in 3 under load |
 | Sandboxed policy process, arena CLI, `doctor`, hosted runner | not built |
 | Public runtime fork | prepared locally, not published; the live runs above used the private build, not yet the public `rl-runtime` branch |
 | Character rule (Donkey Kong mirror) | assumed, not confirmed |
 
-**Two players on one game (open problem).** With two human fighters
-(`launch.DUEL_MATCH`) the game starts and both pads reach it as npad ids 0 and 1,
-but the second fighter follows pad 0 and pad 1 moves nobody. The game binds a
-fighter to a controller when the match is built, and the runtime's debug match
-sets the player type but not that binding. Writing a controller byte into the
-player record at the character select (`SSBU_SELFPLAY_P2CTRL`) or into the live
-record changes nothing useful. `tests/test_live_game.py::TwoPlayerLiveTest` is an
-expected failure that documents this; it will start to pass when it is fixed.
+**Two players on one game (open problem).** The synthetic pads block cannot bind a
+second fighter (player 2's fighter follows pad 0 and pad 1 moves nobody; patching
+player 2's record bytes did not change that). Two real uinput controllers
+(`launch.Game(..., backend="uinput")`, the default for two human fighters) do join
+as players 1 and 2 and both hands work at the character select, which was recorded
+and checked by eye. What is still missing is starting the match: with both players
+at the select screen the game never shows the "READY TO FIGHT" banner, and player
+2's pick never appears in the panel data, so no fight begins. `TwoPlayerLiveTest`
+stays an expected failure until that is solved.
 
 **Other known behaviour**
 * The CPU keeps its own state across rematches, so it can start an episode in

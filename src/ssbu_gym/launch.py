@@ -109,22 +109,79 @@ def fight_is_on(reader: RawSnapshotReader, fighters: int = 2) -> bool:
     return bool(s.fight_on and int(s.match_state) == 1 and len(live) >= fighters)
 
 
+#: First half of the macro: advance A through the title, main menu, rules and stage
+#: screens.  Second half: the character select (hand into the roster, pick, start).
+#: Only the first half is repeated while the game is booting, and it never moves a
+#: stick, so a press that lands on the wrong screen cannot wander off into another
+#: menu (a stray "right" on the main menu opens the Vault).
+# the boot also prints panels 2..4; only the character select reaches panel 7
+SELECT_MARKER = "debug match: select screen: panel 7 forced"
+
+
+def _select_steps(humans: int) -> list:
+    """(player, keys, hold, wait) at the character select.
+
+    One human: open the roster, hand up and right, pick, start.  Two humans:
+    player 2's pad presses A to take over the CPU panel (and A again to pick up its
+    token), both hands go up into the roster, both drop their token, and player 1
+    starts the match from the "READY TO FIGHT" banner.
+    """
+    if humans == 1:
+        return [(0, k, h, w) for k, h, w in MENU_MACRO[5:]]
+    return [(1, "A", 0.10, 1.0), (1, "A", 0.10, 1.0),
+            (0, "A", 0.10, 0.9), (0, "up", 0.60, 0.4), (0, "right", 0.30, 0.4),
+            (1, "up", 0.60, 0.4), (1, "left", 0.30, 0.4),
+            (0, "A", 0.10, 0.9), (1, "A", 0.10, 1.2),
+            (0, "A", 0.10, 2.0)]
+
+
+
 def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0,
-               timeout: float = 120.0, player: int = 0,
-               log: Callable[[str], None] = print) -> bool:
-    """Press through the menus with ``player``'s pad until the fight is on."""
+               timeout: float = 120.0, player: int = 0, humans: int = 1,
+               log: Callable[[str], None] = print,
+               game_log: str | None = None) -> bool:
+    """Press through the menus with ``player``'s pad until the fight is on.
+
+    The character select is recognised from the game log (``game_log``), so the
+    hand movements only happen there.  Without a log the whole macro repeats.
+    """
     scale = 1.0 / max(1.0, float(speed))
     t0 = time.monotonic()
-    cycle = 0
+
+    def at_select() -> bool:
+        if not game_log:
+            return True
+        try:
+            return SELECT_MARKER in open(game_log, errors="ignore").read()
+        except OSError:
+            return False
+
+    phase_b_passes = 0
     while time.monotonic() - t0 < timeout:
-        cycle += 1
-        for keys, hold, wait in MENU_MACRO:
+        if fight_is_on(reader):
+            log(f"menu walk: fight is on after {time.monotonic() - t0:.0f}s")
+            return True
+        if not at_select():
+            # one A every 3 s until the character select is up (4 are needed from
+            # the title).  Faster presses land on a screen that is still loading and
+            # open the Edit menu / rule settings instead of advancing.
+            _tap(pads, player, "A", 0.10 * scale)
+            for _ in range(12):
+                if at_select() or fight_is_on(reader):
+                    break
+                time.sleep(0.25)
+            continue
+        if phase_b_passes == 0:
+            time.sleep(1.5)                                  # let the select screen settle
+        phase_b_passes += 1
+        steps = _select_steps(humans)
+        for who, keys, hold, wait in steps:
             if fight_is_on(reader):
-                log(f"menu walk: fight is on after {time.monotonic() - t0:.0f}s")
-                return True
-            _tap(pads, player, keys, hold * scale)
+                break
+            _tap(pads, who, keys, hold * scale)
             time.sleep(max(0.03, wait * scale))
-        log(f"menu walk: pass {cycle} did not reach the fight, retrying")
+        if phase_b_passes % 3 == 0:
+            log(f"menu walk: select pass {phase_b_passes} did not reach the fight")
     return fight_is_on(reader)
 
 
@@ -134,7 +191,16 @@ class Game:
     def __init__(self, match: str = SOLO_MATCH, *, recomp_dir: str | None = None,
                  speed: int = 4, log_dir: str | None = None,
                  extra_env: dict | None = None, display: str | None = None,
+                 backend: str | None = None,
                  log: Callable[[str], None] = print):
+        # "pads": the synthetic pads block (one player; no joining needed).
+        # "uinput": real uinput controllers that join through the game's own pad
+        # layer, needed for two human fighters.  Default: uinput if player 2 is human.
+        if backend is None:
+            backend = "pads" if "p2=cpu" in match else "uinput"
+        if backend not in ("pads", "uinput"):
+            raise ValueError("backend must be 'pads' or 'uinput'")
+        self.backend = backend
         self.match = match
         self.recomp = find_recomp(recomp_dir)
         self.speed = int(speed)
@@ -154,8 +220,10 @@ class Game:
             "SSBU_SKIP_MOVIES": "1", "SSBU_KEYBOARD_PLAYER": "0",
             "SSBU_RL": "1", "SSBU_RL_MODE": "1", "SSBU_INPUT_NO_FOCUS": "1",
             "SSBU_GATE": "1", "SSBU_SPEED": str(self.speed),
-            "SSBU_PAD_FROM_CTL": "1", "SSBU_DEBUG_MATCH": self.match,
+            "SSBU_DEBUG_MATCH": self.match,
         }
+        if self.backend == "pads":
+            env["SSBU_PAD_FROM_CTL"] = "1"
         env.update(self.extra_env)
         out = []
         for k, v in env.items():
@@ -215,11 +283,7 @@ class Game:
             self.log(f"launch attempt {n}/{attempts}")
             try:
                 self._spawn()
-                if self.pads is None:
-                    self.pads = PadsBlock().open()
-                for p in (0, 1):
-                    self.pads.neutral(p, connected=True)
-                self.pads.write()
+                self._make_pads()
                 if self.reader is None:
                     self.reader = RawSnapshotReader(schema.SHM_PATH, timeout=1.0)
                 if not self._wait_state():
@@ -234,9 +298,46 @@ class Game:
         self.stop()
         raise LaunchError(f"could not start a fight after {attempts} attempts: {last}")
 
+    def _log_text(self) -> str:
+        try:
+            return open(os.path.join(self.log_dir, "game.log"), errors="ignore").read()
+        except OSError:
+            return ""
+
+    def _wait_log(self, needle: str, timeout: float) -> bool:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            if needle in self._log_text():
+                return True
+            time.sleep(0.25)
+        return False
+
+    def _make_pads(self) -> None:
+        """Create the controllers for this run (after the game's pad layer is up)."""
+        if self.backend == "pads":
+            if self.pads is None:
+                self.pads = PadsBlock().open()
+            for p in (0, 1):
+                self.pads.neutral(p, connected=True)
+            self.pads.write()
+            return
+        from ssbu_gym.input.uinput_pads import UinputPads
+        if self.pads is not None:
+            self.pads.close()
+        self.pads = UinputPads()
+        if not self._wait_log("nn::pad: keyboard =", 90):
+            raise LaunchError("the game's pad layer did not come up")
+        players = 1 if "p2=cpu" in self.match else 2
+        for i in range(players):
+            self.pads.create(i)
+            if not self._wait_log(f"-> player {i + 1}", 20):
+                raise LaunchError(f"the game did not join controller {i + 1}")
+            self.log(f"controller {i + 1} joined")
+
     def walk(self, timeout: float = 120.0) -> bool:
-        return walk_menus(self.pads, self.reader, speed=self.speed,
-                          timeout=timeout, log=self.log)
+        return walk_menus(self.pads, self.reader, speed=self.speed, timeout=timeout,
+                          humans=1 if "p2=cpu" in self.match else 2, log=self.log,
+                          game_log=os.path.join(self.log_dir, "game.log"))
 
     def make_duel(self, players: tuple, *, seed: int = 0, max_steps: int = 1800,
                   decision_timeout: float | None = 0.25, frame_skip: int = 2,
