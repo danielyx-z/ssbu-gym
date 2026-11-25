@@ -92,3 +92,9 @@ Bigger game window: `launch.Game(..., window=(1600, 900))` or `ssbu-arena run ..
 Pin a tournament with `ssbu-arena manifest write tournament.json` (game version, runtime commit and tree hash, main.elf hash, match settings; write it from the `rl-runtime` branch) and `ssbu-arena manifest check tournament.json`.
 
 The sample submission `examples/dk_ppo_v21` is the `rl_v21_launch` checkpoint of the project's Donkey Kong policy (BC, then PPO against the level-7 CPU), exported to numpy with `ssbu-rl/src/rl/scripts/export_numpy_policy.py`.
+
+## Examples
+
+* `examples/starter/`: a 30-line hand-written submission folder (`submission.json` + `policy.py`). Copy it and edit.
+* `examples/dk_ppo_v21/`: a trained recurrent policy (numpy only), the full-size example.
+* `examples/run_local.py <submission> [other submission]`: plays a submission on the real game against the CPU or another policy and prints the scores.
