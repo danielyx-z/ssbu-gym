@@ -387,7 +387,8 @@ class Game:
 
     def make_duel(self, players: tuple, *, seed: int = 0, max_steps: int = 1800,
                   decision_timeout: float | None = 0.25, frame_skip: int = 2,
-                  objects_enabled: bool = True, **env_kwargs):
+                  objects_enabled: bool = os.environ.get("SSBU_GYM_NO_OBJECTS") != "1",
+                  **env_kwargs):
         """A lockstep :class:`~ssbu_gym.duel.Duel` on this game.
 
         ``players`` is ``(player0, player1)``: each a policy or ``CPU(level)``.
