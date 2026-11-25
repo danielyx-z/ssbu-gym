@@ -114,7 +114,7 @@ def fight_is_on(reader: RawSnapshotReader, fighters: int = 2) -> bool:
         s = reader.read_latest(timeout=1.0)
     except Exception:                                  # noqa: BLE001
         return False
-    live = [f for f in s.fighters if f.get("kind")]
+    live = [f for f in s.fighters if int(f.get("kind", -1)) >= 0]   # kind 0 is Mario
     return bool(s.fight_on and int(s.match_state) == 1 and len(live) >= fighters)
 
 
@@ -202,6 +202,7 @@ class Game:
                  extra_env: dict | None = None, display: str | None = None,
                  backend: str | None = None,
                  window: tuple[int, int] | None = None,
+                 userdata: str | None = None,
                  log: Callable[[str], None] = print):
         # "pads": the synthetic pads block, one pad per player (default).  With a human
         # player 2 the runtime gives that fighter controller slot 1 (SSBU_RL_P2SLOT).
@@ -217,6 +218,7 @@ class Game:
         self.speed = int(speed)
         self.log_dir = os.path.expanduser(log_dir or "~/.cache/ssbu_gym")
         self.extra_env = dict(extra_env or {})
+        self.userdata = userdata        # a save folder (play.sh --userdata); default: the game's own
         self.window = window            # (width, height) of the game window, e.g. (1600, 900)
         self.display = display or os.environ.get("DISPLAY") or ":0"
         self.log = log
@@ -271,7 +273,7 @@ class Game:
         genv = dict(os.environ, DISPLAY=self.display, SSBU_RECOMP_DIR=self.recomp)
         self._game_log = open(os.path.join(self.log_dir, "game.log"), "w")
         self._game = subprocess.Popen(
-            ["./play.sh"] + self._env(), cwd=self.recomp, env=genv,
+            ["./play.sh"] + (["--userdata", self.userdata] if self.userdata else []) + self._env(), cwd=self.recomp, env=genv,
             stdout=self._game_log, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, start_new_session=True)
         t0 = time.monotonic()
