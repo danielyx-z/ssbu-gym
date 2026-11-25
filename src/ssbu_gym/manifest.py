@@ -1,0 +1,82 @@
+"""A manifest that pins what a tournament runs on, so results are comparable.
+
+    ssbu-arena manifest write tournament.json     # the host, once
+    ssbu-arena manifest check tournament.json     # anyone, before a run
+
+It records the game version, the ssbu-recomp commit and the hash of its
+``runtime/`` tree (the part this project patches), the hash of the built binary,
+the ``main.elf`` hash (your own dump: contestants must have the same game
+version, which the hash proves without sharing the file), the ssbu-gym version,
+and the match settings (stage, characters, decision length, episode length).
+``check`` lists every difference; a built binary may differ between machines, so
+that one is only a warning.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+
+import ssbu_gym
+from ssbu_gym import launch
+
+FORMAT = "ssbu-manifest-v1"
+SETTINGS = {"frame_skip": 2, "episode_decisions": 900, "solo_match": launch.SOLO_MATCH,
+            "duel_match": launch.DUEL_MATCH, "speed": 4,
+            "score": "damage_dealt - damage_taken + 500 * (opponent deaths - own deaths)"}
+
+
+def _sha(path: str) -> str | None:
+    if not os.path.isfile(path):
+        return None
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _git(recomp: str, *args: str) -> str:
+    return subprocess.run(["git", "-C", recomp, *args], capture_output=True, text=True).stdout.strip()
+
+
+def build(recomp_dir: str | None = None) -> dict:
+    r = launch.find_recomp(recomp_dir)
+    elf = os.path.join(r, "build-linux", "binaries", "13.0.4", "main.elf")
+    return {
+        "format": FORMAT,
+        "ssbu_gym": ssbu_gym.__version__ if hasattr(ssbu_gym, "__version__") else "0",
+        "game_version": "13.0.4",
+        "main_elf_sha256": _sha(elf),
+        "recomp": {
+            "commit": _git(r, "rev-parse", "HEAD"),
+            "branch": _git(r, "rev-parse", "--abbrev-ref", "HEAD"),
+            "runtime_tree": _git(r, "rev-parse", "HEAD:runtime"),
+            "runtime_dirty": bool(_git(r, "status", "--porcelain", "runtime")),
+        },
+        "binary_sha256": _sha(os.path.join(r, "build-linux", "work", "ssbu_native")),
+        "settings": SETTINGS,
+    }
+
+
+def check(manifest: dict, recomp_dir: str | None = None) -> tuple[list[str], list[str]]:
+    """(errors, warnings): what differs between this machine and the manifest."""
+    if manifest.get("format") != FORMAT:
+        return [f"not a {FORMAT} file"], []
+    now = build(recomp_dir)
+    errors, warns = [], []
+    if now["game_version"] != manifest["game_version"]:
+        errors.append(f"game version {now['game_version']} != {manifest['game_version']}")
+    if now["main_elf_sha256"] != manifest["main_elf_sha256"]:
+        errors.append("main.elf differs: a different game dump than the tournament's")
+    if now["recomp"]["runtime_tree"] != manifest["recomp"]["runtime_tree"]:
+        errors.append(f"runtime/ is {now['recomp']['runtime_tree'][:10]}, tournament pins "
+                      f"{manifest['recomp']['runtime_tree'][:10]} (commit {manifest['recomp']['commit'][:10]})")
+    if now["recomp"]["runtime_dirty"]:
+        errors.append("runtime/ has uncommitted changes")
+    if now["settings"] != manifest["settings"]:
+        errors.append("match settings differ")
+    if now["binary_sha256"] != manifest["binary_sha256"]:
+        warns.append("built binary differs (expected across machines and compilers)")
+    return errors, warns

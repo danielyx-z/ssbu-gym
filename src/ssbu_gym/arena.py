@@ -2,6 +2,7 @@
 
     python -m ssbu_gym.arena validate SUBMISSION
     python -m ssbu_gym.arena doctor
+    python -m ssbu_gym.arena manifest write|check FILE
     python -m ssbu_gym.arena run SUBMISSION [--opponent cpu:7 | OTHER_SUBMISSION]
                                  [--episodes 10] [--seed 0] [--out result.json]
 
@@ -18,7 +19,7 @@ import shutil
 import sys
 import time
 
-from ssbu_gym import duel, launch, match, sandbox, submission
+from ssbu_gym import duel, launch, manifest, match, sandbox, submission
 
 EPISODE_STEPS = 900
 
@@ -96,7 +97,7 @@ def run(args) -> int:
     matchstr = launch.solo_match(cpu[0].level) if cpu else launch.DUEL_MATCH
     t0 = time.time()
     try:
-        with launch.Game(matchstr, speed=4) as game:
+        with launch.Game(matchstr, speed=4, window=tuple(int(v) for v in args.window.split("x")) if args.window else None) as game:
             def make(players):
                 return game.make_duel(players, max_steps=args.steps)
 
@@ -132,6 +133,9 @@ def main(argv=None) -> int:
     v.add_argument("submission")
     v.add_argument("--decisions", type=int, default=200)
     sub.add_parser("doctor", help="check this machine")
+    m = sub.add_parser("manifest", help="write or check the tournament manifest")
+    m.add_argument("action", choices=["write", "check"])
+    m.add_argument("file")
     r = sub.add_parser("run", help="play a match on the game")
     r.add_argument("submission")
     r.add_argument("--opponent", default="cpu:7", help="cpu:<1-9> or a submission")
@@ -140,6 +144,7 @@ def main(argv=None) -> int:
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--out")
     r.add_argument("--no-sandbox", action="store_true")
+    r.add_argument("--window", help="game window size, e.g. 1600x900")
     a = ap.parse_args(argv)
     if a.cmd == "validate":
         rep = submission.validate(a.submission, a.decisions)
@@ -147,6 +152,18 @@ def main(argv=None) -> int:
         return 0 if rep.ok else 1
     if a.cmd == "doctor":
         return doctor()
+    if a.cmd == "manifest":
+        if a.action == "write":
+            json.dump(manifest.build(), open(a.file, "w"), indent=1)
+            print("wrote", a.file)
+            return 0
+        errors, warns = manifest.check(json.load(open(a.file)))
+        for e in errors:
+            print("FAIL", e)
+        for w in warns:
+            print("warn", w)
+        print("matches the manifest" if not errors else f"{len(errors)} difference(s)")
+        return 1 if errors else 0
     return run(a)
 
 

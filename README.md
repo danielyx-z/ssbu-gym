@@ -86,3 +86,9 @@ ssbu-arena run my_submission --opponent cpu:7 --episodes 10   # or --opponent ot
 ```
 
 Submissions run sandboxed (no network, no writes, no access to the game's memory) unless `--no-sandbox`.
+
+Bigger game window: `launch.Game(..., window=(1600, 900))` or `ssbu-arena run ... --window 1600x900` (writes a private graphics.ini copy; the game's own is untouched; checked live).
+
+Pin a tournament with `ssbu-arena manifest write tournament.json` (game version, runtime commit and tree hash, main.elf hash, match settings; write it from the `rl-runtime` branch) and `ssbu-arena manifest check tournament.json`.
+
+The sample submission `examples/dk_ppo_v21` is the `rl_v21_launch` checkpoint of the project's Donkey Kong policy (BC, then PPO against the level-7 CPU), exported to numpy with `ssbu-rl/src/rl/scripts/export_numpy_policy.py`.

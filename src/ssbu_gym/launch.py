@@ -201,6 +201,7 @@ class Game:
                  speed: int = 4, log_dir: str | None = None,
                  extra_env: dict | None = None, display: str | None = None,
                  backend: str | None = None,
+                 window: tuple[int, int] | None = None,
                  log: Callable[[str], None] = print):
         # "pads": the synthetic pads block, one pad per player (default).  With a human
         # player 2 the runtime gives that fighter controller slot 1 (SSBU_RL_P2SLOT).
@@ -216,6 +217,7 @@ class Game:
         self.speed = int(speed)
         self.log_dir = os.path.expanduser(log_dir or "~/.cache/ssbu_gym")
         self.extra_env = dict(extra_env or {})
+        self.window = window            # (width, height) of the game window, e.g. (1600, 900)
         self.display = display or os.environ.get("DISPLAY") or ":0"
         self.log = log
         self.pads: PadsBlock | None = None
@@ -236,11 +238,27 @@ class Game:
             env["SSBU_PAD_FROM_CTL"] = "1"
             if "p2=human" in self.match:
                 env["SSBU_RL_P2SLOT"] = "1"
+        if self.window:
+            env["SSBU_GRAPHICS_CONFIG"] = self._graphics_ini(*self.window)
         env.update(self.extra_env)
         out = []
         for k, v in env.items():
             out += ["--env", f"{k}={v}"]
         return out
+
+    def _graphics_ini(self, width: int, height: int) -> str:
+        """A copy of the game's graphics.ini with another window size (the original is untouched)."""
+        import re
+        src = os.path.join(self.recomp, "build-linux", "config", "graphics.ini")
+        text = open(src).read() if os.path.isfile(src) else ""
+        for key, val in (("width", width), ("height", height)):
+            if re.search(rf"(?m)^{key}\s*=", text):
+                text = re.sub(rf"(?m)^{key}\s*=.*$", f"{key} = {int(val)}", text)
+            else:
+                text += f"\n{key} = {int(val)}\n"
+        path = os.path.join(self.log_dir, "graphics.ini")
+        open(path, "w").write(text)
+        return path
 
     def _spawn(self) -> None:
         stop_game()
