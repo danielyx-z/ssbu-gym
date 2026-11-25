@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from ssbu_gym import duel, launch, match, submission
+from ssbu_gym import duel, launch, match, state_schema, submission
 
 LIVE = os.environ.get("SSBU_LIVE") == "1"
 SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -149,7 +149,9 @@ class SoloLiveTest(unittest.TestCase):
         x0 = d.env.last_snapshot.fighters[0]["x"]
         run(d, 10)
         self.assertEqual(d.late_decisions[0], 10)
-        self.assertLess(abs(d.env.last_snapshot.fighters[0]["x"] - x0), 1.0)
+        # the stick never reached the game (the CPU may still push the fighter around, so
+        # position is not a reliable check against it)
+        self.assertAlmostEqual(d.env.last_snapshot.fighters[0]["stick_x"], 0.0, places=2)
 
 
 @unittest.skipUnless(LIVE, "set SSBU_LIVE=1 to run on the real game")
@@ -286,6 +288,21 @@ class ProjectileLiveTest(unittest.TestCase):
         self.assertLessEqual(seen, {(5.0, 2.4, 361, 20, 35), (5.0, 2.2, 361, 15, 28),
                                     (4.0, 2.0, 361, 10, 22)})
         self.assertGreater(len(seen), 1, "the hitbox never changed as the fireball travelled")
+
+    def test_real_states_match_the_documented_schema(self):
+        d = self.game.make_duel((Scripted(), Scripted()), max_steps=100)
+        self.addCleanup(d.env.close)
+        d.reset(seed=1)
+        for _ in range(5):
+            d.step()
+        for st in d._states():
+            state_schema.check_state(st)
+        a, b = d._states()
+        self.assertEqual((a["self"]["character"], a["opponent"]["character"]), ("mario", "mario"))
+        self.assertEqual(a["stage"]["name"], "end")
+        self.assertEqual((a["step"], a["max_steps"]), (5, 100))
+        self.assertEqual(a["score"]["deaths"], 0)
+        self.assertEqual(a["self"]["x"], b["opponent"]["x"])
 
     def test_without_a_projectile_the_list_is_empty(self):
         d = self.game.make_duel((Scripted(), Scripted()), max_steps=100)

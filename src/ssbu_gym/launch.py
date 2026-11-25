@@ -409,8 +409,12 @@ class Game:
         env.enable_lockstep(seed=seed)
         from ssbu_gym import objects
         reader = objects.ObjectReader(game_pids()[0]) if objects_enabled else None
+        names = [re.search(rf"p{i}=([a-z0-9_]+),p{i}=", self.match) for i in (1, 2)]
+        stage = re.search(r"stage=([a-z0-9_]+)", self.match)
         return duel.Duel(env, players, pads=self.pads,
-                         decision_timeout=decision_timeout, objects=reader)
+                         decision_timeout=decision_timeout, objects=reader,
+                         characters=tuple(n.group(1) if n else None for n in names),
+                         stage=stage.group(1) if stage else None)
 
     def stop(self) -> None:
         stop_game()

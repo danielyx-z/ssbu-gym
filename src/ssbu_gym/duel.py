@@ -28,6 +28,7 @@ import numpy as np
 
 from ssbu_gym.env import gym_action, gym_obs
 from ssbu_gym import objects as objects_mod
+from ssbu_gym import stages
 from ssbu_gym.memory import status_kinds
 
 # ---------------------------------------------------------------------------
@@ -73,7 +74,9 @@ def check_opponent(obj: Any) -> Any:
 def ego_state(snap: Any, side: int, *, normalize: bool = False,
               damage_mode: str = "raw", frame_skip: int = 2,
               builder: gym_obs.PolicyObservation | None = None,
-              projectiles: list | None = None) -> dict:
+              projectiles: list | None = None, characters: tuple | None = None,
+              stage: dict | None = None, score: dict | None = None,
+              step: int = 0, max_steps: int | None = None) -> dict:
     """The state a policy sees when it controls player ``side`` (0 or 1).
 
     ``obs`` is the flat observation with the ego fighter first, so a network
@@ -86,10 +89,11 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
     me, other = fighters[side], fighters[1 - side]
     builder = builder or gym_obs.PolicyObservation(normalize=normalize,
                                                    damage_mode=damage_mode)
+    chars = characters or (None, None)
     return {
         "obs": builder.build([me, other]),
-        "self": dict(me),
-        "opponent": dict(other),
+        "self": dict(me, character=chars[side]),
+        "opponent": dict(other, character=chars[1 - side]),
         "frame": int(snap.game_frame),
         "stage_id": int(snap.stage_id),
         "blast": tuple(snap.blast),
@@ -97,6 +101,11 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
         "frame_skip": int(frame_skip),
         # weapons and items on the stage (nearest first); see ssbu_gym.objects
         "projectiles": objects_mod.relative(projectiles or [], side, me),
+        "stage": dict(stage or {}),
+        # running tally of this episode from your side: damage dealt / taken, KOs, deaths
+        "score": dict(score or {}),
+        "step": int(step),                       # decisions taken so far in this episode
+        "max_steps": max_steps,                  # decisions in the episode (None: no limit)
     }
 
 
@@ -221,7 +230,8 @@ class Duel:
 
     def __init__(self, env: Any, players: tuple, pads: Any = None,
                  clock: Callable[[], float] = time.perf_counter,
-                 decision_timeout: float | None = None, objects: Any = None):
+                 decision_timeout: float | None = None, objects: Any = None,
+                 characters: tuple | None = None, stage: str | None = None):
         if len(players) != 2:
             raise ValueError("players must be (player0, player1)")
         self.players = tuple(check_opponent(p) for p in players)
@@ -239,6 +249,9 @@ class Duel:
         self._builder = gym_obs.PolicyObservation(
             normalize=env.normalize_obs, damage_mode=env.damage_mode)
         self._snap = None
+        self.characters = tuple(characters) if characters else (None, None)
+        self.stage = stages.stage_info(stage)
+        self.steps_taken = 0
         self.objects = objects             # an ObjectReader (or anything with read() and close())
         self._tracker = objects_mod.ObjectTracker()
         self._objs: list[dict] = []
@@ -322,6 +335,7 @@ class Duel:
         self._tracker.reset()
         self._refresh_objects()
         self.keeper.reset(self._snap)
+        self.steps_taken = 0
         self.late_decisions = [0, 0]
         for p in self.players:
             if not isinstance(p, CPU):
@@ -342,7 +356,10 @@ class Duel:
         return tuple(
             None if self._cpu(s) else ego_state(
                 self._snap, s, frame_skip=self.env.frame_skip,
-                builder=self._builder, projectiles=self._objs)
+                builder=self._builder, projectiles=self._objs,
+                characters=self.characters, stage=self.stage,
+                score=self.keeper.scores[s].as_dict(), step=self.steps_taken,
+                max_steps=self.env.max_steps)
             for s in (0, 1))
 
     def step(self) -> DuelStep:
@@ -368,6 +385,7 @@ class Duel:
         self.pads.write()
         _, _, term, trunc, info = self.env.step(self._neutral)
         self._snap = self.env.last_snapshot
+        self.steps_taken += 1
         self._refresh_objects()
         self.keeper.update(self._snap)
         return DuelStep(frame=int(self._snap.game_frame), terminated=bool(term),

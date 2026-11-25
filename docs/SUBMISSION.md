@@ -66,9 +66,15 @@ If you want randomness, seed it in `reset()` (`np.random.default_rng(seed)`).
 | `obs` | flat `float32` vector, 112 values: your fighter first, then the opponent (raw physical values, damage in percent). A ready input for a network; see `ssbu_gym.env.gym_obs.FEATURE_NAMES`. |
 | `self`, `opponent` | the two fighters as dicts (fields below). Copies: changing them has no effect. |
 | `frame` | game frame counter |
-| `stage_id`, `blast` | stage id; blast zone `(left, right, top, bottom)` |
+| `stage_id`, `stage`, `blast` | stage id; `stage` = name, `floor_y`, `ledge_x`, `ledge_y`, `spawn_x`, `platforms`, `hazards` (`stages.py`); blast zone `(left, right, top, bottom)` |
 | `side` | 0 or 1: which player you are. Do not rely on it for the map: the stage is symmetric, positions are world `x`, and `dx`/`facing_rel` are already relative. |
 | `frame_skip` | game frames per decision (2) |
+| `projectiles` | weapons and items on the stage, nearest first (max 16): `pool`, `kind`, `name`, `owner` (`self`/`opponent`/`none`), `x`, `y`, `dx`, `dy`, `vx`, `vy`, `age`, `status`, and `hitboxes` (live ones: `damage`, `size`, `angle`, `kbg`, `fkb`, `bkb`). See `docs/ENVIRONMENT.md`. |
+| `score` | this episode from your side: `dealt`, `taken`, `kos`, `deaths`, `score` |
+| `step`, `max_steps` | decisions taken so far, and the episode length |
+
+The whole shape is defined in `ssbu_gym/state_schema.py` (`python -m ssbu_gym.state_schema` prints it;
+`check_state(state)` verifies a state, and the live tests run it on real game states).
 
 Fighter fields (`state["self"]["x"]`):
 
@@ -88,8 +94,10 @@ Fighter fields (`state["self"]["x"]`):
 | `buttons`, `stick_x`, `stick_y`, `cstick_x`, `cstick_y`, `trigger` | the fighter's current controller input (yours **and** the opponent's) |
 | `stock` | **unreliable**: it often reads -1. Count deaths from `action_state` 181/470 instead. |
 
-Not in the state: projectiles and items (matches have items off), the
-opponent's character (it is always Donkey Kong).
+Also in each fighter dict: `character`, the internal name the match was started
+with (`state["opponent"]["character"]` is the opponent's). Not in the state: the
+opponent's own attack hitboxes (only projectiles have hitboxes), shield health, and the
+stage geometry beyond what `stage` lists (only the `end` stage is used).
 
 ## 4. The action
 
