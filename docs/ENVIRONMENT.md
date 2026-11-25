@@ -1,7 +1,7 @@
 # The environment
 
-How the pieces fit, how to develop without the game, and how to play a policy
-against the CPU or another policy on a live game.
+How the pieces fit, and how to play a policy against the CPU on a live game.
+There is no simulator or mock: everything runs on the real game.
 
 ## 1. What runs where
 
@@ -10,7 +10,7 @@ against the CPU or another policy on a live game.
                            ▼
    ssbu_gym.Duel ── pads ──► SSBU recomp (the game, lockstep) ──► state block
         ▲                                                          │
-        └───────────── ssbu_gym reader ◄───────────────────────────┘
+        └───────────────── ssbu_gym reader ◄───────────────────────┘
 ```
 
 * **The game** is the open-source SSBU recomp (`OpenSmash-Ultimate/ssbu-recomp`)
@@ -21,88 +21,77 @@ against the CPU or another policy on a live game.
   when told to. Results do not depend on how fast your policy or the machine is.
 * **State** is read from shared memory (`/dev/shm/ssbu_state.bin`), written by a
   reader process that follows the game.
-* **Input** goes to two virtual pads (`/dev/shm/ssbu_pads.bin`): player 1 and
-  player 2. A CPU opponent has no pad.
+* **Input** goes to two virtual pads (`/dev/shm/ssbu_pads.bin`), menus included.
+  No uinput device and no window focus are needed.
 
-## 2. Three ways to work
+## 2. Tiers
 
 | Tier | You need | You can |
 |---|---|---|
-| 1. No game | Python, numpy | write a policy, run `python -m ssbu_gym.submission`, test the plumbing on the mock env, train offline on your own data |
-| 2. Live | the game dump, the runtime branch, Linux, a GPU if you train | play your policy against the CPU or another policy, train with RL |
+| 1. No game | Python, numpy | write a policy and check it with `python -m ssbu_gym.submission` (format, speed, action shape) |
+| 2. Live | the game dump, the runtime branch, Linux, a display | play against the CPU, train with RL, run the live tests |
 | 3. Hosted | nothing | *(planned)* submit to a runner and get a result |
 
-Tier 1 is enough to enter. Tier 2 is how a policy gets good.
-
-## 3. The mock env (no game)
-
-`ssbu_gym.env.gym_env.ShmFixture` writes the same shared-memory block the game
-does, so the whole stack can run without one:
+## 3. Start the game and play the CPU
 
 ```python
-from ssbu_gym.env import gym_env as ge
-fix = ge.ShmFixture()
-fix.set_fighters([ge.make_fighter(x=-30), ge.make_fighter(x=30, damage=40)])
-fix.start_publisher(hz=500)
-env = ge.SSBUGymEnv(shm_path=fix.path, reset_fn=lambda: None,
-                    spawn_stable_frames=1, input_adapter=ge.NoopInputAdapter())
-obs, info = env.reset()
+from ssbu_gym import duel, launch, match, submission
+
+with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus, fight is on
+    policy = submission.load_policy("examples/dk_ppo_v21")
+    d = game.make_duel((policy, duel.CPU(7)), max_steps=1800)
+    d.reset(seed=0)
+    for _ in range(1800):
+        r = d.step()
+        if r.terminated or r.truncated:
+            break
+    print([s.as_dict() for s in d.scores])
+    d.close()
 ```
 
-The fighters do not move; it exists to test code, not to measure play. The test
-suite (`tests/`) is built on it.
+* `launch.Game` starts the game and the reader, walks the menus with the pads
+  block, and restarts the game if the walk lands on the wrong screen (about one
+  launch in three under CPU load). It needs `SSBU_RECOMP_DIR` (or a
+  `ssbu-recomp` checkout beside this repository). Logs go to `~/.cache/ssbu_gym/`.
+  A launch takes about 40 seconds.
+* `SOLO_MATCH` is Donkey Kong (you) against a level-7 CPU Donkey Kong on Final
+  Destination, 255 stocks, 999 minutes, items and hazards off. Change the level
+  with `duel.CPU(level)` and `cpu=` in the match string.
+* `game.make_duel(players)` gives a lockstep `Duel`. It checks the players
+  against the match: a game started against the CPU takes `(policy, CPU(n))`.
+* `match.play_match(a, b, make, episodes=N)` runs a series and totals the scores.
+  `make` is called once per episode with the pair of players:
+  `lambda players: game.make_duel(players, max_steps=900)`.
 
-## 4. One policy on a live game (single agent)
+What a `Duel` does each decision: build your ego-relative state, call
+`policy.act`, write the action to your pad, advance the game exactly 2 frames,
+update the score. A decision slower than `decision_timeout` (0.25 s by default)
+is replaced by a neutral action and counted in `d.late_decisions`.
 
-`SSBUGymEnv` is a Gymnasium environment (`reset`, `step`, `observation_space`,
-`action_space`); the opponent is the CPU.
+`Duel.reset()` returns both fighters to their spawn points (x = ±36, on the
+ground). A reset right after a death hands back a respawning fighter, so the
+reset is repeated, up to 3 times, until both fighters are at the spawn.
+
+## 4. One policy as a Gymnasium environment
+
+`ssbu_gym.env.gym_env.SSBUGymEnv` is a Gymnasium environment (`reset`, `step`,
+`observation_space`, `action_space`), used by `Duel` underneath:
 
 * observation: 112 floats (you first, then the opponent)
 * action: `Dict(buttons=MultiBinary(12), stick=Box(2), cstick=Box(2))`
-* one `step` = 2 game frames in lockstep (`env.enable_lockstep()`)
-* reward: `reward_mode="combat"` pays damage dealt/taken, KO and stock terms and
-  optional recovery shaping, all weights in `gym_reward.RewardConfig`;
-  `"none"` gives 0 if you compute your own
-* episode ends when the match ends (`fight_on` drops), on a stock loss when the
-  match has few stocks, or at `max_steps` (truncation)
+* one `step` = `frame_skip` game frames (`Game.make_duel` uses 2)
+* `reward_mode="combat"` pays damage dealt/taken, KO and stock terms and optional
+  recovery shaping (`gym_reward.RewardConfig`); `"none"` gives 0
+* the episode ends when the match ends, on a stock loss when the match has few
+  stocks, or at `max_steps` (truncation)
 
-## 5. Policy against policy, or against the CPU
+Pass `input_adapter=NoopInputAdapter()` when something else writes the pads
+(`Duel` does). The default adapter is a uinput pad, which needs `/dev/uinput`.
 
-`ssbu_gym.duel.Duel` drives both players:
+## 5. Runtime switches
 
-```python
-from ssbu_gym import duel, match, submission
-from ssbu_gym.env.gym_env import SSBUGymEnv
-
-def make_duel(players):                  # players = (player0, player1)
-    env = SSBUGymEnv(max_steps=1800, reward_mode="none",
-                     **duel.duel_env_kwargs())      # the Duel writes the pads
-    env.enable_lockstep(seed=0)
-    return duel.Duel(env, players, decision_timeout=0.25)
-
-a = submission.load_policy("my_submission")
-b = submission.load_policy("examples/dk_ppo_v21")   # or duel.CPU(7)
-result = match.play_match(a, b, make_duel, episodes=10, seed=0)
-print(result.summary())
-```
-
-* A competitor is a policy or `duel.CPU(level)`; either can be on either side.
-* `play_match` alternates sides every episode and gives each seed to both sides.
-* Each decision, both policies are called with their own ego-relative state, both
-  actions are written, then the game advances 2 frames. They act on the same
-  frame.
-* A decision slower than `decision_timeout` becomes a neutral action and is
-  counted in `duel.late_decisions`.
-* Scores: `duel.ScoreKeeper` (damage dealt/taken from the game's damage values,
-  a death is a transition into a KO status).
-
-`make_duel` above builds a new environment per episode only for clarity; a real
-runner keeps one game and one env and re-uses them, which `Duel.reset()` supports.
-
-## 6. Starting the game
-
-The runtime reads these variables (full list in the runtime's
-`docs/RL_RUNTIME.md`):
+The runtime reads these variables (`launch.Game` sets them; full list in the
+runtime's `docs/RL_RUNTIME.md`):
 
 | Variable | |
 |---|---|
@@ -112,24 +101,41 @@ The runtime reads these variables (full list in the runtime's
 | `SSBU_PAD_FROM_CTL=1` | pads come from `ssbu_pads.bin` |
 | `SSBU_INPUT_NO_FOCUS=1` | keep input live when the window is not focused |
 
-The game must reach a fight with a match configured as in section 6 of
-`SUBMISSION.md` (`ssbu_gym.utils.match_config.MatchSpec` builds the match
-configuration the runtime reads). Walking
-the menus is done by a small input macro; **that helper is not in this package
-yet**, so a live start is not turnkey. About one launch in three under heavy CPU
-load lands on the wrong screen; the fix is to restart the game and walk again.
+## 6. Testing
 
-## 7. Status
+```bash
+pip install -e ".[dev]"
+pytest                                  # no game: pure functions, formats, the validator
+SSBU_LIVE=1 pytest tests/test_live_game.py   # starts the game; about 1 minute
+```
+
+The live tests check, on the real game: every decision is exactly 2 frames, our
+pad moves our fighter and an idle policy stays put, the CPU plays by itself,
+resets return to the spawn (also after a death), a late decision is neutral,
+the match runner against the CPU, and the sample submission playing a fight.
+
+## 7. Status and known issues
 
 | Part | State |
 |---|---|
-| Env core, reader, lockstep gate, reset, pads, extra block | ported from the training repo; unit tests pass without a game |
-| Duel, ego state, scoring, match runner | new; **tested on the mock env only** |
-| Submission format, loader, `validate`, sample | done; sample matches its source model |
-| Two players on one live game | **never run yet** |
-| Menu walk / game launcher | not in this package yet |
+| Policy against the CPU: launch, menus, lockstep, pads, reset, scoring, match runner, sample submission | **works on the real game** (10 live tests) |
+| Policy against policy (two human fighters, one pad each) | **does not work yet**, see below |
+| Menu walk | works; a launch fails and is retried about 1 time in 3 under load |
 | Sandboxed policy process, arena CLI, `doctor`, hosted runner | not built |
-| Public runtime fork | prepared locally, not published; one commit on upstream `main`, compiles, **not yet run** |
+| Public runtime fork | prepared locally, not published; the live runs above used the private build, not yet the public `rl-runtime` branch |
 | Character rule (Donkey Kong mirror) | assumed, not confirmed |
 
-Run the tests with `pip install -e ".[dev]" && pytest`.
+**Two players on one game (open problem).** With two human fighters
+(`launch.DUEL_MATCH`) the game starts and both pads reach it as npad ids 0 and 1,
+but the second fighter follows pad 0 and pad 1 moves nobody. The game binds a
+fighter to a controller when the match is built, and the runtime's debug match
+sets the player type but not that binding. Writing a controller byte into the
+player record at the character select (`SSBU_SELFPLAY_P2CTRL`) or into the live
+record changes nothing useful. `tests/test_live_game.py::TwoPlayerLiveTest` is an
+expected failure that documents this; it will start to pass when it is fixed.
+
+**Other known behaviour**
+* The CPU keeps its own state across rematches, so it can start an episode in
+  the middle of an action. Our fighter always starts at rest.
+* A fighter that is about to respawn at the moment of a reset is handled by the
+  repeated reset above.

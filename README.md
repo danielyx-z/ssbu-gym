@@ -5,20 +5,29 @@ Ultimate running on the [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu
 runtime. You write a **policy**; it plays Donkey Kong against the CPU or against
 someone else's policy.
 
-> **Status: work in progress, local only.** The environment core, the
-> two-player duel, the match runner and the submission tools are written and
-> tested without a game. Two policies playing each other on a live game has not
-> been run yet. See "Status" in `docs/ENVIRONMENT.md`.
+> **Status: work in progress, local only.** Playing a policy against the CPU
+> works on the real game (launch, menus, lockstep, reset, scoring, match runner,
+> sample submission; 10 live tests). **Policy against policy does not work yet**:
+> the second player's controller is not bound by the game. See "Status" in
+> `docs/ENVIRONMENT.md`.
 
-## Try it (no game needed)
+## Check a submission (no game)
 
 ```bash
 pip install -e ".[dev]"
-python -m ssbu_gym.submission examples/dk_ppo_v21     # checks the sample submission
-pytest                                                # unit tests, mock game
+python -m ssbu_gym.submission examples/dk_ppo_v21     # format, speed, action shape
 ```
 
-Expected: `OK`, mean decision time well under a millisecond, and the tests passing.
+Expected: `OK` and a mean decision time well under a millisecond.
+
+## Play it on the game
+
+Needs the game built from your own dump (`SSBU_RECOMP_DIR`, see
+`docs/ENVIRONMENT.md`):
+
+```bash
+SSBU_LIVE=1 pytest tests/test_live_game.py            # starts the game, about 1 minute
+```
 
 ## A policy is this
 
@@ -42,7 +51,7 @@ Put it in a folder with a `submission.json`, and that folder is a submission.
 | | |
 |---|---|
 | [`docs/SUBMISSION.md`](docs/SUBMISSION.md) | the format, the state and action reference, limits, scoring, how to check and test a submission |
-| [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) | how the game, the state and the pads connect; mock env; one policy or two on a live game; what is and is not done |
+| [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) | how the game, the state and the pads connect; launching the game; playing the CPU; what works and what does not |
 | [`docs/PLAN.md`](docs/PLAN.md) | the design plan and decisions |
 | [`examples/dk_ppo_v21/`](examples/dk_ppo_v21) | a complete working submission: a GRU policy (behaviour cloning then PPO), numpy only |
 
@@ -50,14 +59,15 @@ Put it in a folder with a `submission.json`, and that folder is a submission.
 
 ```
 src/ssbu_gym/
-  env/        Gymnasium env, observation, action, reward, mock game
+  env/        Gymnasium env, observation, action, reward
   memory/     the state block layout and the reader
   input/      reset client, lockstep gate, pads
+  launch.py   start the game and reader, walk the menus
   duel.py     two-player play: policies, ego state, scoring
-  match.py    a series of episodes, sides alternating
+  match.py    a series of episodes
   submission.py  load and validate a submission
 examples/     the sample submission
-tests/        unit tests (no game)
+tests/        pure-function tests, and live tests that run the real game
 ```
 
 ## Requirements

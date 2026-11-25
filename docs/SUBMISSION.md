@@ -130,9 +130,10 @@ event rules.
   is what ends a match. *(The mirror rule is the current plan, not yet confirmed.)*
 * **Per episode** from your side:
   `score = damage dealt − damage taken + 500 × (opponent deaths − your deaths)`
-* A **match** is several episodes. **Sides alternate** every episode and each
-  seed is played on both sides, so a policy that only works on one side or one
-  seed gains nothing. Your match score is the sum; the higher score wins.
+* A **match** is several episodes. Between two policies **sides alternate** every
+  episode and each seed is played on both sides, so a policy that only works on
+  one side or one seed gains nothing. (Against the CPU you are always player 1.)
+  Your match score is the sum; the higher score wins.
 * An episode where your policy crashes is recorded with the error, and the
   opponent is not credited for it.
 * Playing against the CPU uses level 7 unless the event says otherwise.
@@ -149,23 +150,26 @@ It builds your policy from the manifest, runs 200 decisions on synthetic states
 decision time, and that `reset()` restores the start. Exit code 0 means it
 passed. Passing does not mean it plays well, only that it will not fail to run.
 
-## 8. Test against another policy
+## 8. Test on the game
 
-No game is needed to test the plumbing; a game is needed to see real play.
-With the game running (see `docs/ENVIRONMENT.md`):
+Everything is tested on the real game (see `docs/ENVIRONMENT.md` for setup).
+Against the CPU it works today:
 
 ```python
-from ssbu_gym import duel, match, submission
+from ssbu_gym import duel, launch, match, submission
 
-a = submission.load_policy("my_submission")
-b = submission.load_policy("examples/dk_ppo_v21")      # any policy, or duel.CPU(7)
-
-result = match.play_match(a, b, make_duel, episodes=10, seed=0)
-print(result.summary())
+with launch.Game(launch.SOLO_MATCH, speed=4) as game:
+    mine = submission.load_policy("my_submission")
+    result = match.play_match(mine, duel.CPU(7),
+                              lambda players: game.make_duel(players, max_steps=900),
+                              episodes=5, seed=0)
+    print(result.summary())
 ```
 
-`make_duel` builds a `duel.Duel` for a pair of players; `docs/ENVIRONMENT.md`
-shows one.
+**Policy against policy does not work on the game yet** (the second player's
+controller is not bound; see "Status" in `docs/ENVIRONMENT.md`). The code for it
+(`Duel`, alternating sides, ego-relative state) is written; it cannot be tested
+until that is fixed.
 
 ## 9. Using the sample as a base
 

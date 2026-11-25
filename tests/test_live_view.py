@@ -162,28 +162,6 @@ class EventTrackerTests(unittest.TestCase):
         self.assertLessEqual(len(tr.text()), 3)
 
 
-class ShmSourceTests(unittest.TestCase):
-    def test_reads_a_real_v7_block(self):
-        from ssbu_gym.env.gym_env import ShmFixture
-        fix = ShmFixture(stage_id=3)
-        fix.set_fighter(0, x=12.0, y=0.0, damage=11.0, kind=0,
-                        on_ground=1, raw_flags=0x7FFFFFFF)
-        fix.set_fighter(1, x=-12.0, y=0.0, damage=22.0, kind=1,
-                        on_ground=1, raw_flags=0x7FFFFFFF)
-        fix.publish()
-        src = lv.ShmSource(fix.path, extra="off")
-        try:
-            model = src.read()
-            self.assertIsNotNone(model)
-            self.assertEqual(model.header["stage_id"], 3)
-            self.assertEqual(len(model.fighters), 2)
-            self.assertAlmostEqual(model.fighters[0]["x"], 12.0)
-            self.assertAlmostEqual(model.fighters[1]["damage"], 22.0)
-            self.assertEqual(model.objects, [])
-            self.assertEqual(lv.state_badge(model.fighters[0]), "WAIT")
-        finally:
-            src.close()
-            fix.close()
 
 
 class AdjacentGeometryTest(unittest.TestCase):

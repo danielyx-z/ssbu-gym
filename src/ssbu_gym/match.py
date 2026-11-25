@@ -6,7 +6,7 @@ sides alternate every episode, so each pairing of seed and side is played
 once: a policy that only works on the left, or only on one seed, gains
 nothing.  ``make_duel(players)`` returns a ready :class:`~ssbu_gym.duel.Duel`
 for the ordered pair ``(player0, player1)``; the runner never touches the game
-directly, so it works on the mock env and the live one alike.
+directly.
 """
 
 from __future__ import annotations
@@ -86,21 +86,24 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
                max_steps: int | None = None,
                on_episode: Callable[[Episode], None] | None = None,
                keep_going: bool = True) -> MatchResult:
-    """Play ``episodes`` episodes of A vs B, alternating sides.
+    """Play ``episodes`` episodes of A vs B (sides alternate between two policies).
 
-    A competitor that raises during an episode forfeits it (its score for the
-    episode is -inf-free: the episode is recorded with ``error`` and the
-    opponent is credited nothing extra).  With ``keep_going=False`` the first
-    error is re-raised.
+    A competitor that raises during an episode ends it: the episode is recorded
+    with its ``error`` and whatever the scores were at that point.  With
+    ``keep_going=False`` the first error is re-raised.
     """
     check_opponent(a), check_opponent(b)
     if isinstance(a, CPU) and isinstance(b, CPU):
         raise ValueError("at least one competitor must be a policy")
     result = MatchResult()
+    vs_cpu = isinstance(a, CPU) or isinstance(b, CPU)
     for i in range(int(episodes)):
-        a_side = i % 2
+        if vs_cpu:                         # the CPU is always player 2
+            a_side = 1 if isinstance(a, CPU) else 0
+        else:
+            a_side = i % 2
         players = (a, b) if a_side == 0 else (b, a)
-        ep_seed = int(seed) + i // 2
+        ep_seed = int(seed) + (i if vs_cpu else i // 2)
         duel = make_duel(players)
         err = None
         steps, reason = 0, None
@@ -108,11 +111,13 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
             steps, reason = play_episode(duel, ep_seed, max_steps)
         except Exception as exc:                      # noqa: BLE001
             if not keep_going:
+                duel.close()
                 raise
             err = f"{type(exc).__name__}: {exc}"
             reason = "error"
         s = duel.scores
         late = tuple(duel.late_decisions)
+        duel.close()                                  # one Duel per episode
         ep = Episode(index=i, seed=ep_seed, a_side=a_side, steps=steps,
                      end_reason=reason, a=s[a_side].as_dict(),
                      b=s[1 - a_side].as_dict(),

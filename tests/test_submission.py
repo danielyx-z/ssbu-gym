@@ -9,8 +9,7 @@ import zipfile
 
 import numpy as np
 
-from ssbu_gym import duel, match, submission
-from ssbu_gym.env import gym_env as ge
+from ssbu_gym import submission
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE = os.path.join(ROOT, "examples", "dk_ppo_v21")
@@ -177,29 +176,6 @@ class SampleTest(unittest.TestCase):
             s["self"].update(action_state=status, on_ground=grounded)
             p.act(s)
             self.assertEqual(p.upb_used, expect, (status, grounded))
-
-    def test_sample_plays_both_sides_of_a_mock_match(self):
-        fixes = []
-
-        def make(players):
-            fix = ge.ShmFixture()
-            fixes.append(fix)
-            fix.set_fighters([ge.make_fighter(x=-30), ge.make_fighter(x=30)])
-            fix.start_publisher(hz=500)
-            env = ge.SSBUGymEnv(shm_path=fix.path, reset_fn=lambda: None,
-                                max_steps=6, frame_timeout=2.0, reset_timeout=3.0,
-                                spawn_stable_frames=1, **duel.duel_env_kwargs())
-            from tests.test_duel import FakePads
-            return duel.Duel(env, players, pads=FakePads())
-        try:
-            a = submission.load_policy(SAMPLE)
-            b = submission.load_policy(SAMPLE)
-            res = match.play_match(a, b, make, episodes=2)
-        finally:
-            for f in fixes:
-                f.close()
-        self.assertEqual([e.error for e in res.episodes], [None, None])
-        self.assertTrue(all(e.steps == 6 for e in res.episodes))
 
 
 if __name__ == "__main__":

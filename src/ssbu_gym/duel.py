@@ -224,6 +224,7 @@ class Duel:
         if all(isinstance(p, CPU) for p in self.players):
             raise ValueError("at least one side must be a policy")
         self.env = env
+        self._own_pads = pads is None
         if pads is None:
             from ssbu_gym.input.pads_block import PadsBlock
             pads = PadsBlock().open()
@@ -247,10 +248,36 @@ class Duel:
         self.pads.write()
 
     # -- gym-like -------------------------------------------------------
+    #: Spawn points on Final Destination: x = +-36 on the ground.
+    SPAWN_X = 36.0
+    SPAWN_TOLERANCE = 8.0
+    RESET_ATTEMPTS = 3
+
+    @classmethod
+    def at_spawn(cls, snap: Any) -> bool:
+        """Both fighters standing at their spawn points."""
+        for f in snap.fighters[:2]:
+            if (abs(abs(float(f.get("x", 0))) - cls.SPAWN_X) > cls.SPAWN_TOLERANCE
+                    or abs(float(f.get("y", 0))) > 3.0
+                    or int(f.get("on_ground", 0)) != 1):
+                return False
+        return True
+
     def reset(self, *, seed: int | None = None, options: dict | None = None):
+        """Start a fresh episode with both fighters at their spawn points.
+
+        A reset right after a death hands back a fighter that is still
+        respawning at the stage centre, so the reset is repeated (from a live
+        state the next one is clean) up to ``RESET_ATTEMPTS`` times.
+        """
         self._release()                      # no held input leaks across episodes
-        _, info = self.env.reset(seed=seed, options=options)
-        self._snap = self.env.last_snapshot
+        for attempt in range(1, self.RESET_ATTEMPTS + 1):
+            _, info = self.env.reset(seed=seed, options=options)
+            self._snap = self.env.last_snapshot
+            if self.at_spawn(self._snap):
+                break
+        info["reset_attempts"] = attempt
+        info["reset_at_spawn"] = self.at_spawn(self._snap)
         self.keeper.reset(self._snap)
         self.late_decisions = [0, 0]
         for p in self.players:
@@ -302,7 +329,7 @@ class Duel:
             self._release()
         finally:
             closer = getattr(self.pads, "close", None)
-            if callable(closer):
+            if self._own_pads and callable(closer):     # a Game's pads stay open
                 closer()
             self.env.close()
 

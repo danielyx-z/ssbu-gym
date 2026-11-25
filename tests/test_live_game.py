@@ -1,0 +1,193 @@
+"""Checks that run on the real game.  ``SSBU_LIVE=1 pytest tests/test_live_game.py``
+
+They start the game themselves (needs ssbu-recomp built from a dump and the RL
+runtime patches; see docs/ENVIRONMENT.md) and take a few minutes.  Nothing else
+may be using the game.
+"""
+import os
+import time
+import unittest
+
+import numpy as np
+
+from ssbu_gym import duel, launch, match, submission
+
+LIVE = os.environ.get("SSBU_LIVE") == "1"
+SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "examples", "dk_ppo_v21")
+
+
+class Scripted:
+    """Holds one stick direction and optionally one button."""
+
+    def __init__(self, stick=(0.0, 0.0), button=None):
+        self.stick, self.button = stick, button
+
+    def reset(self):
+        pass
+
+    def act(self, state):
+        b = np.zeros(12, np.float32)
+        if self.button:
+            b[["A", "B", "X", "Y"].index(self.button)] = 1
+        return {"buttons": b, "stick": self.stick, "cstick": (0.0, 0.0)}
+
+
+def run(d: duel.Duel, steps: int) -> list:
+    return [d.step() for _ in range(steps)]
+
+
+@unittest.skipUnless(LIVE, "set SSBU_LIVE=1 to run on the real game")
+class SoloLiveTest(unittest.TestCase):
+    """Player 1 is ours (pads block), player 2 is the level-7 CPU."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.game = launch.Game(launch.SOLO_MATCH, speed=4)
+        cls.game.start(attempts=3)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.game.stop()
+
+    def duel(self, policy, steps=300):
+        d = self.game.make_duel((policy, duel.CPU(7)), max_steps=steps)
+        self.addCleanup(d.env.close)
+        return d
+
+    def test_a_decision_is_exactly_two_frames(self):
+        d = self.duel(Scripted())
+        d.reset(seed=1)
+        for r in run(d, 20):
+            self.assertEqual(r.info["frames_advanced"], 2)
+
+    def test_our_pad_moves_our_fighter(self):
+        d = self.duel(Scripted(stick=(1.0, 0.0)))
+        d.reset(seed=1)
+        x0 = d.env.last_snapshot.fighters[0]["x"]
+        run(d, 30)
+        self.assertGreater(abs(d.env.last_snapshot.fighters[0]["x"] - x0), 5.0)
+
+    def test_idle_policy_does_not_move(self):
+        d = self.duel(Scripted())
+        d.reset(seed=1)
+        x0 = d.env.last_snapshot.fighters[0]["x"]
+        run(d, 15)
+        self.assertLess(abs(d.env.last_snapshot.fighters[0]["x"] - x0), 1.0)
+
+    def test_the_cpu_plays_by_itself(self):
+        d = self.duel(Scripted())
+        d.reset(seed=1)
+        x0 = d.env.last_snapshot.fighters[1]["x"]
+        run(d, 120)
+        self.assertGreater(abs(d.env.last_snapshot.fighters[1]["x"] - x0), 3.0)
+
+    def test_reset_returns_our_fighter_to_the_spawn(self):
+        # Our policy stands still while the CPU attacks it.  (A reset right after
+        # our fighter died hands back a respawned one at x=0; that is a known
+        # limitation, see docs/ENVIRONMENT.md.)  The CPU keeps its own state
+        # across rematches, so only our side is checked.
+        d = self.duel(Scripted())
+        d.reset(seed=1)
+        for _ in range(3):
+            run(d, 100)
+            d.reset(seed=1)
+            me = d.env.last_snapshot.fighters[0]
+            self.assertTrue(d.at_spawn(d.env.last_snapshot))
+            self.assertEqual(me["damage"], 0.0)
+            self.assertEqual(me["action_state"], 0)
+
+    def test_reset_after_our_fighter_died_is_still_clean(self):
+        d = self.duel(Scripted(stick=(1.0, 0.0)))
+        d.reset(seed=1)
+        run(d, 60)                                   # runs off the stage and dies
+        died = [f["action_state"] for f in d.env.last_snapshot.fighters[:1]]
+        for _ in range(2):
+            d.reset(seed=1)
+            self.assertTrue(d.at_spawn(d.env.last_snapshot), d.env.last_snapshot.fighters[0])
+            self.assertEqual(d.env.last_snapshot.fighters[0]["damage"], 0.0)
+
+    def test_make_duel_checks_the_players_against_the_match(self):
+        with self.assertRaises(ValueError):
+            self.game.make_duel((Scripted(), Scripted()))
+        with self.assertRaises(ValueError):
+            self.game.make_duel((duel.CPU(7), Scripted()))
+
+    def test_match_runner_against_the_cpu(self):
+        def make(players):
+            return self.game.make_duel(players, max_steps=100)
+        res = match.play_match(Scripted(button="A"), duel.CPU(7), make, episodes=2)
+        self.assertEqual([e.error for e in res.episodes], [None, None])
+        self.assertEqual([e.a_side for e in res.episodes], [0, 0])
+        self.assertEqual([e.steps for e in res.episodes], [100, 100])
+        self.assertEqual([e.end_reason for e in res.episodes], ["max_steps"] * 2)
+        res = match.play_match(duel.CPU(7), Scripted(), make, episodes=1)
+        self.assertEqual(res.episodes[0].a_side, 1)          # the CPU is player 2
+        self.assertTrue(np.isfinite(res.summary()["a"]["score"]))
+
+    def test_the_sample_submission_plays_the_real_game(self):
+        policy = submission.load_policy(SAMPLE)
+        d = self.game.make_duel((policy, duel.CPU(7)), max_steps=200)
+        self.addCleanup(d.env.close)
+        d.reset(seed=3)
+        rs = run(d, 150)
+        mean_ms = 1000 * np.mean([r.act_seconds[0] for r in rs])
+        self.assertLess(mean_ms, 20.0)
+        self.assertEqual(d.late_decisions, [0, 0])
+        acted = sum(bool(np.any(r.actions[0]["buttons"]) or np.any(r.actions[0]["stick"]))
+                    for r in rs)
+        self.assertGreater(acted, 30)                     # it plays, it does not stand still
+        snap = d.env.last_snapshot
+        self.assertTrue(snap.fight_on)
+
+    def test_a_late_decision_is_neutral(self):
+        d = self.duel(Scripted(stick=(1.0, 0.0)))
+        d.decision_timeout = 0.0                      # every decision is late
+        d.reset(seed=1)
+        x0 = d.env.last_snapshot.fighters[0]["x"]
+        run(d, 10)
+        self.assertEqual(d.late_decisions[0], 10)
+        self.assertLess(abs(d.env.last_snapshot.fighters[0]["x"] - x0), 1.0)
+
+
+@unittest.skipUnless(LIVE, "set SSBU_LIVE=1 to run on the real game")
+class TwoPlayerLiveTest(unittest.TestCase):
+    """Two human fighters, each on its own pad."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.game = launch.Game(launch.DUEL_MATCH, speed=4)
+        cls.game.start(attempts=3)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.game.stop()
+
+    def moved(self, d, who):
+        pol = [Scripted(), Scripted()]
+        pol[who] = Scripted(stick=(1.0, 0.0))
+        d.players = tuple(pol)
+        before = [f["x"] for f in d.env.last_snapshot.fighters[:2]]
+        run(d, 8)
+        after = [f["x"] for f in d.env.last_snapshot.fighters[:2]]
+        return [abs(a - b) for a, b in zip(after, before)]
+
+    @unittest.expectedFailure
+    def test_each_pad_moves_only_its_own_fighter(self):
+        # KNOWN FAILURE (2026-11-24): player 2's fighter follows pad 0; pad 1
+        # reaches the game as npad id 1 but no fighter reads it.  See
+        # docs/ENVIRONMENT.md, "Two players on one game".
+        d = self.game.make_duel((Scripted(), Scripted()), max_steps=400)
+        self.addCleanup(d.env.close)
+        d.reset(seed=1)
+        time.sleep(0)
+        m0 = self.moved(d, 0)
+        m1 = self.moved(d, 1)
+        self.assertGreater(m0[0], 3.0)
+        self.assertLess(m0[1], 1.0, "pad 0 moved player 2's fighter")
+        self.assertGreater(m1[1], 3.0, "pad 1 did not move player 2's fighter")
+        self.assertLess(m1[0], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
