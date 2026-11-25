@@ -85,7 +85,8 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
                episodes: int = 10, seed: int = 0,
                max_steps: int | None = None,
                on_episode: Callable[[Episode], None] | None = None,
-               keep_going: bool = True) -> MatchResult:
+               keep_going: bool = True,
+               schedule: list[int] | None = None) -> MatchResult:
     """Play ``episodes`` episodes of A vs B (sides alternate between two policies).
 
     A competitor that raises during an episode ends it: the episode is recorded
@@ -93,6 +94,8 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
     ``keep_going=False`` the first error is re-raised.
     """
     check_opponent(a), check_opponent(b)
+    if schedule is not None and len(schedule) != int(episodes):
+        raise ValueError("schedule needs one side (0 or 1) per episode")
     if isinstance(a, CPU) and isinstance(b, CPU):
         raise ValueError("at least one competitor must be a policy")
     result = MatchResult()
@@ -101,9 +104,11 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
         if vs_cpu:                         # the CPU is always player 2
             a_side = 1 if isinstance(a, CPU) else 0
         else:
-            a_side = i % 2
+            a_side = schedule[i] if schedule is not None else i % 2
         players = (a, b) if a_side == 0 else (b, a)
-        ep_seed = int(seed) + (i if vs_cpu else i // 2)
+        # episodes with the same side get consecutive seeds, so both sides see the same seeds
+        ep_seed = int(seed) + (i if vs_cpu else
+                               sum(1 for k in range(i) if (schedule[k] if schedule is not None else k % 2) == a_side))
         duel = make_duel(players)
         err = None
         steps, reason = 0, None

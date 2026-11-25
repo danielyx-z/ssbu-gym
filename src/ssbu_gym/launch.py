@@ -14,6 +14,7 @@ machine is busy, so ``start`` restarts the game and walks again (``attempts``).
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -29,11 +30,24 @@ SOLO_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=cpu,cpu=7,stage=end,players=2,"
               "stock=255,time=999,items=off,hazards=off")
 
 
-def solo_match(cpu_level: int = 7) -> str:
-    """``SOLO_MATCH`` with another CPU level."""
+def _char(name: str) -> str:
+    """A fighter's internal name (``donkey``, ``mario``, ``pikachu``, ``samus``, ...)."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,24}", str(name)):
+        raise ValueError(f"not a fighter name: {name!r} (lowercase internal name, e.g. 'donkey')")
+    return str(name)
+
+
+def solo_match(cpu_level: int = 7, p1: str = "donkey", p2: str = "donkey") -> str:
+    """One player against the CPU: your fighter ``p1``, the CPU plays ``p2``."""
     if not 1 <= int(cpu_level) <= 9:
         raise ValueError("CPU level must be 1..9")
-    return SOLO_MATCH.replace("cpu=7", f"cpu={int(cpu_level)}")
+    return (SOLO_MATCH.replace("cpu=7", f"cpu={int(cpu_level)}")
+            .replace("p1=donkey,p1=human,p2=donkey", f"p1={_char(p1)},p1=human,p2={_char(p2)}"))
+
+
+def duel_match(p1: str = "donkey", p2: str = "donkey") -> str:
+    """Two human-controlled fighters (policy against policy)."""
+    return DUEL_MATCH.replace("p1=donkey,p1=human,p2=donkey", f"p1={_char(p1)},p1=human,p2={_char(p2)}")
 
 
 #: Two pads: both players are driven from the pads block.
@@ -373,7 +387,7 @@ class Game:
 
     def make_duel(self, players: tuple, *, seed: int = 0, max_steps: int = 1800,
                   decision_timeout: float | None = 0.25, frame_skip: int = 2,
-                  **env_kwargs):
+                  objects_enabled: bool = True, **env_kwargs):
         """A lockstep :class:`~ssbu_gym.duel.Duel` on this game.
 
         ``players`` is ``(player0, player1)``: each a policy or ``CPU(level)``.
@@ -393,8 +407,10 @@ class Game:
                          frame_skip=frame_skip, reset_timeout=30.0,
                          **duel.duel_env_kwargs(), **env_kwargs)
         env.enable_lockstep(seed=seed)
+        from ssbu_gym import objects
+        reader = objects.ObjectReader(game_pids()[0]) if objects_enabled else None
         return duel.Duel(env, players, pads=self.pads,
-                         decision_timeout=decision_timeout)
+                         decision_timeout=decision_timeout, objects=reader)
 
     def stop(self) -> None:
         stop_game()

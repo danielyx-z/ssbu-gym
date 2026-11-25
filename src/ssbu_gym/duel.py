@@ -27,6 +27,7 @@ from typing import Any, Callable, Protocol, runtime_checkable
 import numpy as np
 
 from ssbu_gym.env import gym_action, gym_obs
+from ssbu_gym import objects as objects_mod
 from ssbu_gym.memory import status_kinds
 
 # ---------------------------------------------------------------------------
@@ -71,7 +72,8 @@ def check_opponent(obj: Any) -> Any:
 
 def ego_state(snap: Any, side: int, *, normalize: bool = False,
               damage_mode: str = "raw", frame_skip: int = 2,
-              builder: gym_obs.PolicyObservation | None = None) -> dict:
+              builder: gym_obs.PolicyObservation | None = None,
+              projectiles: list | None = None) -> dict:
     """The state a policy sees when it controls player ``side`` (0 or 1).
 
     ``obs`` is the flat observation with the ego fighter first, so a network
@@ -93,6 +95,8 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
         "blast": tuple(snap.blast),
         "side": int(side),
         "frame_skip": int(frame_skip),
+        # weapons and items on the stage (nearest first); see ssbu_gym.objects
+        "projectiles": objects_mod.relative(projectiles or [], side, me),
     }
 
 
@@ -217,7 +221,7 @@ class Duel:
 
     def __init__(self, env: Any, players: tuple, pads: Any = None,
                  clock: Callable[[], float] = time.perf_counter,
-                 decision_timeout: float | None = None):
+                 decision_timeout: float | None = None, objects: Any = None):
         if len(players) != 2:
             raise ValueError("players must be (player0, player1)")
         self.players = tuple(check_opponent(p) for p in players)
@@ -235,6 +239,10 @@ class Duel:
         self._builder = gym_obs.PolicyObservation(
             normalize=env.normalize_obs, damage_mode=env.damage_mode)
         self._snap = None
+        self.objects = objects             # an ObjectReader (or anything with read() and close())
+        self._tracker = objects_mod.ObjectTracker()
+        self._objs: list[dict] = []
+        self.object_errors = 0
         self.late_decisions = [0, 0]
         self._neutral = gym_action.neutral_action()
 
@@ -311,6 +319,8 @@ class Duel:
         info["reset_attempts"] = attempt
         info["reset_at_spawn"] = self.at_spawn(self._snap)
         info["reset_settle_steps"] = self._settle()
+        self._tracker.reset()
+        self._refresh_objects()
         self.keeper.reset(self._snap)
         self.late_decisions = [0, 0]
         for p in self.players:
@@ -318,11 +328,21 @@ class Duel:
                 p.reset()
         return self._states(), info
 
+    def _refresh_objects(self) -> None:
+        """Read the projectiles/items for the current frame (a failed read keeps none)."""
+        if self.objects is None:
+            return
+        try:
+            self._objs = self._tracker.update(self.objects.read(), int(self._snap.game_frame))
+        except Exception:                                  # noqa: BLE001
+            self.object_errors += 1
+            self._objs = []
+
     def _states(self) -> tuple:
         return tuple(
             None if self._cpu(s) else ego_state(
                 self._snap, s, frame_skip=self.env.frame_skip,
-                builder=self._builder)
+                builder=self._builder, projectiles=self._objs)
             for s in (0, 1))
 
     def step(self) -> DuelStep:
@@ -348,6 +368,7 @@ class Duel:
         self.pads.write()
         _, _, term, trunc, info = self.env.step(self._neutral)
         self._snap = self.env.last_snapshot
+        self._refresh_objects()
         self.keeper.update(self._snap)
         return DuelStep(frame=int(self._snap.game_frame), terminated=bool(term),
                         truncated=bool(trunc), end_reason=info.get("end_reason"),
@@ -361,6 +382,8 @@ class Duel:
         try:
             self._release()
         finally:
+            if self.objects is not None:
+                self.objects.close()
             closer = getattr(self.pads, "close", None)
             if self._own_pads and callable(closer):     # a Game's pads stay open
                 closer()

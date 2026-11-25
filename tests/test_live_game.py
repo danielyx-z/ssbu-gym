@@ -213,5 +213,77 @@ class TwoPlayerLiveTest(unittest.TestCase):
             self.assertGreater(acted, 30, f"player {who + 1} stood still")
 
 
+@unittest.skipUnless(LIVE, "set SSBU_LIVE=1 to run on the real game")
+class ProjectileLiveTest(unittest.TestCase):
+    """Mario's fireball on the real game: object list, owner, motion (needs the 100% save)."""
+
+    @classmethod
+    def setUpClass(cls):
+        ud = os.path.expanduser("~/.local/share/ssbu-recomp/userdata_full")
+        if not os.path.isdir(ud):
+            raise unittest.SkipTest("needs the unlocked save in ~/.local/share/ssbu-recomp/userdata_full")
+        match = launch.DUEL_MATCH.replace("donkey", "mario")
+        cls.game = launch.Game(match, speed=4, userdata=ud)
+        cls.game.start(attempts=3)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.game.stop()
+
+    def fireball_run(self, caster):
+        class Fire:
+            t = 0
+            def reset(s): s.t = 0
+            def act(s, st):
+                s.t += 1
+                b = np.zeros(12, np.float32)
+                b[1] = 1 if s.t == 3 else 0
+                return {"buttons": b, "stick": (0.0, 0.0), "cstick": (0.0, 0.0)}
+        pol = [Scripted(), Scripted()]
+        pol[caster] = Fire()
+        d = self.game.make_duel(tuple(pol), max_steps=900)
+        self.addCleanup(d.env.close)
+        d.reset(seed=1)
+        for _ in range(300):                          # past the entry
+            d.step()
+        pol[caster].t = 0
+        seen = []
+        for _ in range(40):
+            d.step()
+            for p in d._states()[caster]["projectiles"]:
+                seen.append((caster, p, d._snap.fighters[caster]))
+        return d, seen
+
+    def test_a_fireball_is_listed_with_its_owner_and_moves(self):
+        for caster in (0, 1):
+            d, seen = self.fireball_run(caster)
+            balls = [(c, p, f) for c, p, f in seen if p["name"] == "mario_fireball"]
+            self.assertGreater(len(balls), 5, f"no fireball seen for player {caster + 1}")
+            for c, p, f in balls:
+                self.assertEqual(p["owner"], "self")
+                self.assertEqual(p["pool"], 1)
+            speeds = [abs(p["vx"]) for c, p, f in balls if p["age"] >= 4]
+            self.assertTrue(speeds and max(speeds) > 0.5 and max(speeds) < 4.0, speeds)
+            # it travels away from the caster's side, towards the other fighter
+            f0 = balls[0][2]
+            x_first = balls[0][1]["x"]
+            self.assertLess(abs(x_first - f0["x"]), 20.0)
+            other_side = np.sign(d._snap.fighters[1 - caster]["x"] - f0["x"])
+            moving = [np.sign(p["vx"]) for c, p, f in balls if abs(p["vx"]) > 0.5]
+            self.assertTrue(all(m == other_side for m in moving), (other_side, moving))
+            # from the other player's view the same ball belongs to the opponent
+            st = d._states()[1 - caster]
+            self.assertTrue(all(p["owner"] == "opponent" for p in st["projectiles"]
+                                if p["name"] == "mario_fireball"))
+
+    def test_without_a_projectile_the_list_is_empty(self):
+        d = self.game.make_duel((Scripted(), Scripted()), max_steps=100)
+        self.addCleanup(d.env.close)
+        d.reset(seed=1)
+        for _ in range(10):
+            d.step()
+        self.assertEqual([p for p in d._states()[0]["projectiles"] if p["pool"] == 1], [])
+
+
 if __name__ == "__main__":
     unittest.main()

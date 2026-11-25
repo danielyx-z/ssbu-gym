@@ -145,3 +145,40 @@ the controllers join and both hands work, but no "READY TO FIGHT" banner appears
   the middle of an action. Our fighter always starts at rest.
 * A fighter that is about to respawn at the moment of a reset is handled by the
   repeated reset above.
+
+
+## Characters, the unlocked save and projectiles
+
+**Characters.** Any fighter the save has unlocked can be played: `launch.solo_match(level, p1, p2)` and
+`launch.duel_match(p1, p2)` take the internal names (`donkey`, `mario`, `samus`, `pikachu`, `link`, ...). A
+submission names its character in `submission.json` (`"character"`), and `ssbu-arena run` launches the game
+for it (`cpu:5:samus` makes the CPU opponent Samus). Between two policies of different characters the game has
+to restart to swap sides, so the arena plays all episodes of one side first (one restart). A fresh install only
+has the default roster unlocked; the 100% save (`Game(..., userdata=...)`, a folder in the `play.sh --userdata`
+layout) unlocks the rest. The saved CPU panel and rulesets the menu walk relies on survive in that save
+(checked: solo and duel launches reach the fight).
+
+**Fighter kind.** `state["self"]["kind"]` is the fighter id (Mario is 0, Donkey Kong 1). A kind of 0 is a real
+fighter; the launcher used to treat it as an empty slot, which hung the menu walk for Mario.
+
+**Projectiles.** `state["projectiles"]` lists the weapons and items on the stage, nearest to you first (at most
+16):
+
+```
+{"pool": 1, "kind": 21, "name": "mario_fireball", "owner": "self"|"opponent"|"none",
+ "x", "y", "dx", "dy" (relative to your fighter), "vx", "vy" (per game frame, from the last decision),
+ "age" (frames since first seen), "status"}
+```
+
+Read from the game's `BattleObjectManager` pools (`ssbu_gym/objects.py` has the layout). Pool 1 holds weapons
+(fireballs, charge shots, arrows; `owner` is the player that made it), pool 4 items and thrown things such as
+Link's bombs (no owner), pool 2 enemies and pool 3 stage gimmicks (nothing seen in versus). The flat `obs` vector
+is unchanged, so existing policies keep working; use the list. Checked on the real game with Mario's fireball as
+either player: owner, position (relative to the fighters, matched against the rendered frames) and speed
+(about 1.4 per frame, away from the caster). Kinds seen so far for other characters (Samus, Pikachu, Link) have
+stable numbers per character, but only kind 21 (`mario_fireball`) is named; the rest appear as `kind_<n>` until
+someone watches them. Not available: hitbox data (size, damage), so a projectile's danger is up to the policy.
+
+Caveats: velocity comes from consecutive decisions, so when a slot is reused by a new projectile within 40 units
+the first reading can show a false speed (a Pikachu jolt read 13 per frame once); trust `age >= 2` values.
+`examples/probe_objects.py <character>` lists the kinds a character makes and how they move.

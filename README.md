@@ -98,3 +98,6 @@ The sample submission `examples/dk_ppo_v21` is the `rl_v21_launch` checkpoint of
 * `examples/starter/`: a 30-line hand-written submission folder (`submission.json` + `policy.py`). Copy it and edit.
 * `examples/dk_ppo_v21/`: a trained recurrent policy (numpy only), the full-size example.
 * `examples/run_local.py <submission> [other submission]`: plays a submission on the real game against the CPU or another policy and prints the scores.
+* `examples/probe_objects.py <character>`: lists the projectile/item kinds a character makes (for mapping new ones).
+
+Other characters and the unlocked save: see "Characters, the unlocked save and projectiles" in `docs/ENVIRONMENT.md`.

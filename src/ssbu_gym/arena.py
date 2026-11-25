@@ -25,14 +25,45 @@ EPISODE_STEPS = 900
 
 
 def competitor(spec: str, use_sandbox: bool):
-    """``cpu:N`` -> CPU(N); otherwise a (sandboxed) policy from the path."""
+    """``cpu:N[:character]`` -> (CPU(N), character); otherwise a (sandboxed) policy from the
+    path, with the character its manifest names."""
     if spec.lower().startswith("cpu:"):
-        return duel.CPU(int(spec.split(":", 1)[1]))
+        parts = spec.split(":")
+        return duel.CPU(int(parts[1])), (parts[2] if len(parts) > 2 else "donkey")
+    manifest = submission.read_manifest(spec if os.path.isdir(spec) else _unzipped(spec))
+    char = manifest.get("character", "donkey")
     if use_sandbox:
-        return sandbox.SandboxedPolicy(spec)
+        return sandbox.SandboxedPolicy(spec), char
     import tempfile
     tmp = tempfile.mkdtemp()
-    return submission.load_policy(submission.extract(spec, tmp))
+    return submission.load_policy(submission.extract(spec, tmp)), char
+
+
+def _unzipped(path: str) -> str:
+    import tempfile
+    return submission.extract(path, tempfile.mkdtemp())
+
+
+class GameManager:
+    """One game at a time: starts the game for a (player 1, player 2, CPU level) setup and
+    restarts it only when the setup changes."""
+
+    def __init__(self, window=None):
+        self.game, self.key, self.window = None, None, window
+
+    def get(self, p1: str, p2: str, cpu: int | None):
+        key = (p1, p2, cpu)
+        if key != self.key:
+            self.close()
+            matchstr = launch.solo_match(cpu, p1, p2) if cpu else launch.duel_match(p1, p2)
+            self.game = launch.Game(matchstr, speed=4, window=self.window).start()
+            self.key = key
+        return self.game
+
+    def close(self):
+        if self.game is not None:
+            self.game.stop()
+        self.game, self.key = None, None
 
 
 def doctor() -> int:
@@ -92,23 +123,32 @@ def run(args) -> int:
             print("\n".join(rep.lines()))
             if not rep.ok:
                 return 1
-    a, b = (competitor(s, use_box) for s in specs)
+    (a, a_char), (b, b_char) = (competitor(s, use_box) for s in specs)
+    chars = {id(a): a_char, id(b): b_char}
     cpu = [c for c in (a, b) if isinstance(c, duel.CPU)]
-    matchstr = launch.solo_match(cpu[0].level) if cpu else launch.DUEL_MATCH
+    window = tuple(int(v) for v in args.window.split("x")) if args.window else None
+    manager = GameManager(window)
+    # two policies of different characters: all episodes with A as player 1 first, then the
+    # other side, so the game restarts once instead of every episode
+    schedule = None
+    if not cpu and a_char != b_char:
+        half = (args.episodes + 1) // 2
+        schedule = [0] * half + [1] * (args.episodes - half)
     t0 = time.time()
     try:
-        with launch.Game(matchstr, speed=4, window=tuple(int(v) for v in args.window.split("x")) if args.window else None) as game:
-            def make(players):
-                return game.make_duel(players, max_steps=args.steps)
+        def make(players):
+            game = manager.get(chars[id(players[0])], chars[id(players[1])], cpu[0].level if cpu else None)
+            return game.make_duel(players, max_steps=args.steps)
 
-            def show(e):
-                print(f"episode {e.index + 1}: seed {e.seed} A on side {e.a_side + 1}  "
-                      f"A {e.a['score']:+.1f} (dealt {e.a['dealt']:.0f} taken {e.a['taken']:.0f} "
-                      f"KO {e.a['kos']} died {e.a['deaths']})  B {e.b['score']:+.1f}  "
-                      f"{e.steps} steps, {e.end_reason}" + (f"  ERROR {e.error}" if e.error else ""))
-            res = match.play_match(a, b, make, episodes=args.episodes, seed=args.seed,
-                                   on_episode=show)
+        def show(e):
+            print(f"episode {e.index + 1}: seed {e.seed} A on side {e.a_side + 1}  "
+                  f"A {e.a['score']:+.1f} (dealt {e.a['dealt']:.0f} taken {e.a['taken']:.0f} "
+                  f"KO {e.a['kos']} died {e.a['deaths']})  B {e.b['score']:+.1f}  "
+                  f"{e.steps} steps, {e.end_reason}" + (f"  ERROR {e.error}" if e.error else ""))
+        res = match.play_match(a, b, make, episodes=args.episodes, seed=args.seed,
+                               on_episode=show, schedule=schedule)
     finally:
+        manager.close()
         for c in (a, b):
             if hasattr(c, "close"):
                 c.close()
