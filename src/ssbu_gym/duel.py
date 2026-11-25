@@ -256,6 +256,7 @@ class Duel:
         self._tracker = objects_mod.ObjectTracker()
         self._objs: list[dict] = []
         self.object_errors = 0
+        self.reset_retries = 0
         self.late_decisions = [0, 0]
         self._neutral = gym_action.neutral_action()
 
@@ -316,6 +317,22 @@ class Duel:
         self.env._step_count = 0
         return n
 
+    RESET_RETRIES = 4
+
+    def _reset_once(self, seed, options):
+        """``env.reset`` that survives the runtime refusing a reset (no live fight at that
+        instant): wait a moment for the fight to be live and ask again."""
+        from ssbu_gym.input.gym_reset import ResetError
+        for retry in range(self.RESET_RETRIES + 1):
+            try:
+                return self.env.reset(seed=seed, options=options)
+            except ResetError:
+                if retry == self.RESET_RETRIES:
+                    raise
+                self.reset_retries += 1
+                time.sleep(1.0 + retry)
+        raise AssertionError("unreachable")
+
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         """Start a fresh episode with both fighters at their spawn points.
 
@@ -325,7 +342,7 @@ class Duel:
         """
         self._release()                      # no held input leaks across episodes
         for attempt in range(1, self.RESET_ATTEMPTS + 1):
-            _, info = self.env.reset(seed=seed, options=options)
+            _, info = self._reset_once(seed, options)
             self._snap = self.env.last_snapshot
             if self.at_spawn(self._snap):
                 break
