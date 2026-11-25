@@ -119,7 +119,7 @@ event rules.
 | Episode length | up to 1800 decisions (about 1 minute of game time) |
 | Size | 200 MB |
 | Dependencies | numpy and ssbu-gym are present. Anything else must be in your zip. `requires` is informational for now: nothing installs packages for you. |
-| Network and files | **Planned, not built yet:** the tournament will run your policy in a separate process with no network and no access to the game's memory. Write your policy so it only reads files in its own submission folder. |
+| Network and files | The tournament runs your policy in a separate sandboxed process (`ssbu_gym.sandbox`: Landlock + seccomp, Linux 6.7+). It can read only its own submission folder and Python's libraries; it cannot write files, open sockets, read `/dev/shm` or other processes' memory, or exec. Memory is capped (4 GB) and each call has a hard 10 s limit. Write your policy so it only reads files in its own submission folder. |
 
 `validate` (below) measures your decision time. Aim for under 10 ms.
 

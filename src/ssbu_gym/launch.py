@@ -27,6 +27,15 @@ from ssbu_gym.memory import schema
 #: One player against the CPU (player 2 is the CPU, level in ``cpu=``).
 SOLO_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=cpu,cpu=7,stage=end,players=2,"
               "stock=255,time=999,items=off,hazards=off")
+
+
+def solo_match(cpu_level: int = 7) -> str:
+    """``SOLO_MATCH`` with another CPU level."""
+    if not 1 <= int(cpu_level) <= 9:
+        raise ValueError("CPU level must be 1..9")
+    return SOLO_MATCH.replace("cpu=7", f"cpu={int(cpu_level)}")
+
+
 #: Two pads: both players are driven from the pads block.
 DUEL_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=human,stage=end,players=2,"
               "stock=255,time=999,items=off,hazards=off")

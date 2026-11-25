@@ -7,8 +7,8 @@ someone else's policy.
 
 > **Status: work in progress, local only.** Playing a policy against the CPU and
 > against another policy both work on the real game (launch, menus, lockstep,
-> reset, scoring, match runner, sample submission; 13 live tests). The sandbox,
-> arena CLI and hosted runner are not built. See "Status" in `docs/ENVIRONMENT.md`.
+> reset, scoring, match runner, sample submission; 13 live tests). The sandbox
+> and the `ssbu-arena` CLI (`validate`, `doctor`, `run`) work; the hosted runner is not built. See "Status" in `docs/ENVIRONMENT.md`.
 
 ## Check a submission (no game)
 
@@ -76,3 +76,13 @@ from your own dump with the runtime's RL patches, and a display. No game files
 are in this repository.
 
 Licence: MIT.
+
+## Arena CLI
+
+```
+ssbu-arena validate my_submission
+ssbu-arena doctor
+ssbu-arena run my_submission --opponent cpu:7 --episodes 10   # or --opponent other_submission
+```
+
+Submissions run sandboxed (no network, no writes, no access to the game's memory) unless `--no-sandbox`.

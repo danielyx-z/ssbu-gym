@@ -124,7 +124,8 @@ the match runner against the CPU, and the sample submission playing a fight.
 | Both cases: policy vs CPU, policy vs policy, either side | **13 live tests pass** |
 | Policy against policy (two human fighters, one pad each) | **works on the real game** (3 live tests) |
 | Menu walk | works; a launch fails and is retried about 1 time in 3 under load |
-| Sandboxed policy process, arena CLI, `doctor`, hosted runner | not built |
+| Sandboxed policy process (`sandbox.py`, 15 tests with hostile policies), `ssbu-arena validate/doctor/run` | **works** (run checked live, sandboxed, vs CPU and vs a policy) |
+| Hosted runner, runtime manifest with checksums | not built |
 | Public runtime fork | prepared locally, not published; the live runs above used the private build, not yet the public `rl-runtime` branch |
 | Character rule (Donkey Kong mirror) | assumed, not confirmed |
 
