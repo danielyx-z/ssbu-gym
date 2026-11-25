@@ -193,11 +193,12 @@ class Game:
                  extra_env: dict | None = None, display: str | None = None,
                  backend: str | None = None,
                  log: Callable[[str], None] = print):
-        # "pads": the synthetic pads block (one player; no joining needed).
-        # "uinput": real uinput controllers that join through the game's own pad
-        # layer, needed for two human fighters.  Default: uinput if player 2 is human.
+        # "pads": the synthetic pads block, one pad per player (default).  With a human
+        # player 2 the runtime gives that fighter controller slot 1 (SSBU_RL_P2SLOT).
+        # "uinput": real uinput controllers joining through the game's pad layer
+        # (experimental: two humans never get a READY TO FIGHT banner).
         if backend is None:
-            backend = "pads" if "p2=cpu" in match else "uinput"
+            backend = "pads"
         if backend not in ("pads", "uinput"):
             raise ValueError("backend must be 'pads' or 'uinput'")
         self.backend = backend
@@ -224,6 +225,8 @@ class Game:
         }
         if self.backend == "pads":
             env["SSBU_PAD_FROM_CTL"] = "1"
+            if "p2=human" in self.match:
+                env["SSBU_RL_P2SLOT"] = "1"
         env.update(self.extra_env)
         out = []
         for k, v in env.items():
@@ -336,7 +339,7 @@ class Game:
 
     def walk(self, timeout: float = 120.0) -> bool:
         return walk_menus(self.pads, self.reader, speed=self.speed, timeout=timeout,
-                          humans=1 if "p2=cpu" in self.match else 2, log=self.log,
+                          humans=1 if (self.backend == "pads" or "p2=cpu" in self.match) else 2, log=self.log,
                           game_log=os.path.join(self.log_dir, "game.log"))
 
     def make_duel(self, players: tuple, *, seed: int = 0, max_steps: int = 1800,

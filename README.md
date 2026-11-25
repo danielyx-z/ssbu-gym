@@ -5,11 +5,10 @@ Ultimate running on the [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu
 runtime. You write a **policy**; it plays Donkey Kong against the CPU or against
 someone else's policy.
 
-> **Status: work in progress, local only.** Playing a policy against the CPU
-> works on the real game (launch, menus, lockstep, reset, scoring, match runner,
-> sample submission; 10 live tests). **Policy against policy does not work yet**:
-> the second player's controller is not bound by the game. See "Status" in
-> `docs/ENVIRONMENT.md`.
+> **Status: work in progress, local only.** Playing a policy against the CPU and
+> against another policy both work on the real game (launch, menus, lockstep,
+> reset, scoring, match runner, sample submission; 13 live tests). The sandbox,
+> arena CLI and hosted runner are not built. See "Status" in `docs/ENVIRONMENT.md`.
 
 ## Check a submission (no game)
 

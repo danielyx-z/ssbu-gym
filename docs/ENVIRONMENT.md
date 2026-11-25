@@ -53,7 +53,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus,
   block, and restarts the game if the walk lands on the wrong screen (about one
   launch in three under CPU load). It needs `SSBU_RECOMP_DIR` (or a
   `ssbu-recomp` checkout beside this repository). Logs go to `~/.cache/ssbu_gym/`.
-  A launch takes about 40 seconds.
+  A launch takes about 40 seconds. Use `speed=4`: lockstep needs a speed other than 1, and the menu walk's timing is only tuned for 4.
 * `SOLO_MATCH` is Donkey Kong (you) against a level-7 CPU Donkey Kong on Final
   Destination, 255 stocks, 999 minutes, items and hazards off. Change the level
   with `duel.CPU(level)` and `cpu=` in the match string.
@@ -67,6 +67,8 @@ What a `Duel` does each decision: build your ego-relative state, call
 `policy.act`, write the action to your pad, advance the game exactly 2 frames,
 update the score. A decision slower than `decision_timeout` (0.25 s by default)
 is replaced by a neutral action and counted in `d.late_decisions`.
+
+Between two policies `Duel.reset()` also waits (up to 12 neutral decisions, not counted) until both fighters stand still, because a reset keeps the last run's momentum for a few frames. Against the CPU this is skipped, as it attacks at once.
 
 `Duel.reset()` returns both fighters to their spawn points (x = ±36, on the
 ground). A reset right after a death hands back a respawning fighter, so the
@@ -119,21 +121,23 @@ the match runner against the CPU, and the sample submission playing a fight.
 | Part | State |
 |---|---|
 | Policy against the CPU: launch, menus, lockstep, pads, reset, scoring, match runner, sample submission | **works on the real game** (10 live tests) |
-| Policy against policy (two human fighters, one pad each) | **does not work yet**: controllers join, the match does not start, see below |
+| Both cases: policy vs CPU, policy vs policy, either side | **13 live tests pass** |
+| Policy against policy (two human fighters, one pad each) | **works on the real game** (3 live tests) |
 | Menu walk | works; a launch fails and is retried about 1 time in 3 under load |
 | Sandboxed policy process, arena CLI, `doctor`, hosted runner | not built |
 | Public runtime fork | prepared locally, not published; the live runs above used the private build, not yet the public `rl-runtime` branch |
 | Character rule (Donkey Kong mirror) | assumed, not confirmed |
 
-**Two players on one game (open problem).** The synthetic pads block cannot bind a
-second fighter (player 2's fighter follows pad 0 and pad 1 moves nobody; patching
-player 2's record bytes did not change that). Two real uinput controllers
-(`launch.Game(..., backend="uinput")`, the default for two human fighters) do join
-as players 1 and 2 and both hands work at the character select, which was recorded
-and checked by eye. What is still missing is starting the match: with both players
-at the select screen the game never shows the "READY TO FIGHT" banner, and player
-2's pick never appears in the panel data, so no fight begins. `TwoPlayerLiveTest`
-stays an expected failure until that is solved.
+**Two players on one game.** Works. A human player 2 made from the saved CPU panel
+has controller slot -1, so the game gave it no pad and it read player 1's. The
+runtime now sets slot 1 for it (`SSBU_RL_P2SLOT=1`, set by `launch.Game` when the
+match has `p2=human`), and pad 1 of the pads block then drives player 2 alone.
+Checked live: pad 0 moves only fighter 1, pad 1 only fighter 2; two scripted
+policies and the sample submission against itself play full lockstep matches,
+sides alternate, and the scores are zero-sum.
+
+The uinput backend (`backend="uinput"`) is kept but is a dead end for two humans:
+the controllers join and both hands work, but no "READY TO FIGHT" banner appears.
 
 **Other known behaviour**
 * The CPU keeps its own state across rematches, so it can start an episode in

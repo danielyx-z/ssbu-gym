@@ -166,10 +166,17 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:
     print(result.summary())
 ```
 
-**Policy against policy does not work on the game yet** (the second player's
-controller is not bound; see "Status" in `docs/ENVIRONMENT.md`). The code for it
-(`Duel`, alternating sides, ego-relative state) is written; it cannot be tested
-until that is fixed.
+Against another policy, either side is a policy or `duel.CPU(level)`:
+
+```python
+with launch.Game(launch.DUEL_MATCH, speed=4) as game:      # two human fighters
+    a = submission.load_policy("my_submission")
+    b = submission.load_policy("examples/dk_ppo_v21")
+    result = match.play_match(a, b, lambda players: game.make_duel(players, max_steps=900),
+                              episodes=6, seed=0)
+```
+
+Sides alternate every episode with the same seeds. Use `SOLO_MATCH` for the CPU.
 
 ## 9. Using the sample as a base
 

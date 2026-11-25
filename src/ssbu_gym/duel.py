@@ -263,6 +263,38 @@ class Duel:
                 return False
         return True
 
+    SETTLE_STEPS = 12
+
+    def _at_rest(self, prev: Any, snap: Any) -> bool:
+        """Every human-controlled fighter idle (WAIT) and not drifting."""
+        for side in (0, 1):
+            if self._cpu(side):
+                continue
+            a, b = prev.fighters[side], snap.fighters[side]
+            if (int(b.get("action_state", -1)) != 0
+                    or abs(float(b.get("x", 0)) - float(a.get("x", 0))) > 0.02):
+                return False
+        return True
+
+    def _settle(self) -> int:
+        """A reset keeps the last run's momentum for a few frames (a fighter that
+        was running when the episode ended slides on from the spawn point).  Step
+        neutral decisions until our fighters stand still, so both sides start the
+        episode at rest.  The steps are not counted in the episode.  Not done against
+        the CPU: it attacks at once, so there is no resting state to wait for."""
+        if any(self._cpu(side) for side in (0, 1)):
+            return 0
+        n = 0
+        while n < self.SETTLE_STEPS:
+            prev = self._snap
+            self.env.step(self._neutral)
+            self._snap = self.env.last_snapshot
+            n += 1
+            if self._at_rest(prev, self._snap):
+                break
+        self.env._step_count = 0
+        return n
+
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         """Start a fresh episode with both fighters at their spawn points.
 
@@ -278,6 +310,7 @@ class Duel:
                 break
         info["reset_attempts"] = attempt
         info["reset_at_spawn"] = self.at_spawn(self._snap)
+        info["reset_settle_steps"] = self._settle()
         self.keeper.reset(self._snap)
         self.late_decisions = [0, 0]
         for p in self.players:

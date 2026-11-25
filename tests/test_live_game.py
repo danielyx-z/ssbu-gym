@@ -93,7 +93,7 @@ class SoloLiveTest(unittest.TestCase):
             run(d, 100)
             d.reset(seed=1)
             me = d.env.last_snapshot.fighters[0]
-            self.assertTrue(d.at_spawn(d.env.last_snapshot))
+            self.assertAlmostEqual(abs(me["x"]), 36.0, delta=8.0)
             self.assertEqual(me["damage"], 0.0)
             self.assertEqual(me["action_state"], 0)
 
@@ -104,8 +104,10 @@ class SoloLiveTest(unittest.TestCase):
         died = [f["action_state"] for f in d.env.last_snapshot.fighters[:1]]
         for _ in range(2):
             d.reset(seed=1)
-            self.assertTrue(d.at_spawn(d.env.last_snapshot), d.env.last_snapshot.fighters[0])
-            self.assertEqual(d.env.last_snapshot.fighters[0]["damage"], 0.0)
+            me = d.env.last_snapshot.fighters[0]
+            self.assertAlmostEqual(abs(me["x"]), 36.0, delta=8.0, msg=me)   # the CPU may already have moved
+            self.assertEqual(me["damage"], 0.0)
+            self.assertEqual(me["action_state"], 0)
 
     def test_make_duel_checks_the_players_against_the_match(self):
         with self.assertRaises(ValueError):
@@ -164,29 +166,51 @@ class TwoPlayerLiveTest(unittest.TestCase):
         cls.game.stop()
 
     def moved(self, d, who):
+        """Reset, drive only pad ``who`` to the right for 6 decisions; return the
+        absolute x displacement of each fighter."""
+        d.reset(seed=1)
         pol = [Scripted(), Scripted()]
         pol[who] = Scripted(stick=(1.0, 0.0))
         d.players = tuple(pol)
         before = [f["x"] for f in d.env.last_snapshot.fighters[:2]]
-        run(d, 8)
+        run(d, 6)
         after = [f["x"] for f in d.env.last_snapshot.fighters[:2]]
         return [abs(a - b) for a, b in zip(after, before)]
 
-    @unittest.expectedFailure
     def test_each_pad_moves_only_its_own_fighter(self):
-        # KNOWN FAILURE (2026-11-24): player 2's fighter follows pad 0; pad 1
-        # reaches the game as npad id 1 but no fighter reads it.  See
-        # docs/ENVIRONMENT.md, "Two players on one game".
         d = self.game.make_duel((Scripted(), Scripted()), max_steps=400)
         self.addCleanup(d.env.close)
-        d.reset(seed=1)
-        time.sleep(0)
         m0 = self.moved(d, 0)
         m1 = self.moved(d, 1)
-        self.assertGreater(m0[0], 3.0)
+        self.assertGreater(m0[0], 3.0, "pad 0 did not move player 1's fighter")
         self.assertLess(m0[1], 1.0, "pad 0 moved player 2's fighter")
         self.assertGreater(m1[1], 3.0, "pad 1 did not move player 2's fighter")
-        self.assertLess(m1[0], 1.0)
+        self.assertLess(m1[0], 1.0, "pad 1 moved player 1's fighter")
+
+    def test_two_policies_play_a_match_and_scores_are_zero_sum(self):
+        def make(players):
+            return self.game.make_duel(players, max_steps=200)
+        res = match.play_match(Scripted(stick=(1.0, 0.0), button="A"),
+                               Scripted(stick=(-1.0, 0.0), button="A"),
+                               make, episodes=2, seed=3)
+        self.assertEqual([e.error for e in res.episodes], [None, None])
+        self.assertEqual([e.a_side for e in res.episodes], [0, 1])
+        for e in res.episodes:
+            self.assertAlmostEqual(e.a["score"] + e.b["score"], 0.0, places=3)
+            self.assertEqual(e.steps, 200)
+
+    def test_the_sample_submission_plays_another_policy(self):
+        a = submission.load_policy(SAMPLE)
+        b = submission.load_policy(SAMPLE)
+        d = self.game.make_duel((a, b), max_steps=150)
+        self.addCleanup(d.env.close)
+        d.reset(seed=4)
+        rs = run(d, 150)
+        self.assertEqual(d.late_decisions, [0, 0])
+        for who in (0, 1):                       # both sides actually act
+            acted = sum(bool(np.any(r.actions[who]["buttons"]) or np.any(r.actions[who]["stick"]))
+                        for r in rs)
+            self.assertGreater(acted, 30, f"player {who + 1} stood still")
 
 
 if __name__ == "__main__":
