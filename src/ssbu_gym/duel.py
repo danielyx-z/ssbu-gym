@@ -1,0 +1,313 @@
+"""Two-player play: policies, ego-relative state, scoring and the duel stepper.
+
+A *policy* is the standard submitted object::
+
+    class MyPolicy:
+        def reset(self) -> None: ...
+        def act(self, state: dict) -> dict | numpy.ndarray: ...
+
+``act`` returns anything :func:`ssbu_gym.env.gym_action.decode_action` accepts
+(``{"buttons", "stick", "cstick"}`` or a flat 16-vector).  The same object can
+play either side, because ``state`` is ego-relative: ``state["self"]`` is the
+fighter the policy controls and ``state["opponent"]`` the other one.
+
+An opponent is either a policy or :class:`CPU` (the game's own AI, level 1-9).
+
+:class:`Duel` runs two policies on one game: both actions are written before
+the lockstep gate advances, so they take effect on the same frame boundary.
+Nothing here imports torch or any training code.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Protocol, runtime_checkable
+
+import numpy as np
+
+from ssbu_gym.env import gym_action, gym_obs
+from ssbu_gym.memory import status_kinds
+
+# ---------------------------------------------------------------------------
+# policies and opponents
+# ---------------------------------------------------------------------------
+
+
+@runtime_checkable
+class Policy(Protocol):
+    def reset(self) -> None: ...
+
+    def act(self, state: dict) -> Any: ...
+
+
+@dataclass(frozen=True)
+class CPU:
+    """The game's built-in AI as an opponent."""
+
+    level: int = 7
+
+    def __post_init__(self):
+        if not 1 <= int(self.level) <= 9:
+            raise ValueError("CPU level must be 1..9")
+
+
+def check_policy(obj: Any, what: str = "policy") -> Any:
+    """Return ``obj`` if it is a usable policy, else raise a clear error."""
+    for name in ("reset", "act"):
+        if not callable(getattr(obj, name, None)):
+            raise TypeError(f"{what} must have a callable {name}()")
+    return obj
+
+
+def check_opponent(obj: Any) -> Any:
+    return obj if isinstance(obj, CPU) else check_policy(obj, "opponent")
+
+
+# ---------------------------------------------------------------------------
+# ego-relative state
+# ---------------------------------------------------------------------------
+
+
+def ego_state(snap: Any, side: int, *, normalize: bool = False,
+              damage_mode: str = "raw", frame_skip: int = 2,
+              builder: gym_obs.PolicyObservation | None = None) -> dict:
+    """The state a policy sees when it controls player ``side`` (0 or 1).
+
+    ``obs`` is the flat observation with the ego fighter first, so a network
+    trained as player 1 plays either side unchanged.  ``self``/``opponent``
+    are the raw fighter dicts (copies).
+    """
+    if side not in (0, 1):
+        raise ValueError("side must be 0 or 1")
+    fighters = snap.fighters
+    me, other = fighters[side], fighters[1 - side]
+    builder = builder or gym_obs.PolicyObservation(normalize=normalize,
+                                                   damage_mode=damage_mode)
+    return {
+        "obs": builder.build([me, other]),
+        "self": dict(me),
+        "opponent": dict(other),
+        "frame": int(snap.game_frame),
+        "stage_id": int(snap.stage_id),
+        "blast": tuple(snap.blast),
+        "side": int(side),
+        "frame_skip": int(frame_skip),
+    }
+
+
+# ---------------------------------------------------------------------------
+# pads
+# ---------------------------------------------------------------------------
+
+_PAD_NAMES = {"DPAD_L": "LEFT", "DPAD_R": "RIGHT"}
+
+
+def canonical_to_pad(action: Any) -> dict:
+    """Canonical action -> ``PadsBlock.set`` keyword arguments.
+
+    ZL/ZR have no digital XInput bit; either one becomes a full left trigger.
+    """
+    can = gym_action.decode_action(action)
+    names = []
+    trigger = float(can["trigger"])
+    for n in can["button_names"]:
+        if n in ("ZL", "ZR"):
+            trigger = 1.0
+        else:
+            names.append(_PAD_NAMES.get(n, n))
+    return {"buttons": names, "stick": tuple(float(v) for v in can["stick"]),
+            "cstick": tuple(float(v) for v in can["cstick"]),
+            "trigger": trigger}
+
+
+# ---------------------------------------------------------------------------
+# scoring
+# ---------------------------------------------------------------------------
+
+DEATH_WEIGHT = 500.0
+
+
+@dataclass
+class Score:
+    """Running tally from one side's view."""
+
+    dealt: float = 0.0
+    taken: float = 0.0
+    kos: int = 0          # opponent deaths
+    deaths: int = 0       # own deaths
+
+    @property
+    def value(self) -> float:
+        return self.dealt - self.taken + DEATH_WEIGHT * (self.kos - self.deaths)
+
+    def as_dict(self) -> dict:
+        return {"dealt": self.dealt, "taken": self.taken, "kos": self.kos,
+                "deaths": self.deaths, "score": self.value}
+
+
+class ScoreKeeper:
+    """Accumulates damage and deaths from successive snapshots.
+
+    Damage counts only increases (it falls to 0 on a death, which is not
+    damage dealt).  A death is a transition into a KO status.
+    """
+
+    def __init__(self):
+        self.scores = [Score(), Score()]
+        self._prev: Any = None
+
+    def reset(self, snap: Any = None) -> None:
+        self.scores = [Score(), Score()]
+        self._prev = snap
+
+    @staticmethod
+    def _ko(f: dict) -> bool:
+        try:
+            return int(f.get("action_state", -1)) in status_kinds.KO_KINDS
+        except (TypeError, ValueError):
+            return False
+
+    def update(self, snap: Any) -> None:
+        prev, self._prev = self._prev, snap
+        if prev is None:
+            return
+        for i in (0, 1):
+            j = 1 - i
+            pi, ci = prev.fighters[i], snap.fighters[i]
+            if not (gym_obs.fighter_valid(pi) and gym_obs.fighter_valid(ci)):
+                continue
+            gain = float(ci.get("damage", 0)) - float(pi.get("damage", 0))
+            if gain > 0 and not self._ko(ci):
+                self.scores[i].taken += gain
+                self.scores[j].dealt += gain
+            if self._ko(ci) and not self._ko(pi):
+                self.scores[i].deaths += 1
+                self.scores[j].kos += 1
+
+
+# ---------------------------------------------------------------------------
+# the duel
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class DuelStep:
+    frame: int
+    terminated: bool
+    truncated: bool
+    end_reason: str | None
+    actions: tuple          # canonical action per side (None for CPU / untouched)
+    act_seconds: tuple      # wall time each policy took (0.0 for CPU)
+    info: dict = field(default_factory=dict)
+
+
+class Duel:
+    """Drive both players of one match from two policies (or CPU).
+
+    ``env`` is an :class:`~ssbu_gym.env.gym_env.SSBUGymEnv` that does **not**
+    write input itself (``input_adapter=NoopInputAdapter()``); this class
+    writes both pads.  ``pads`` is anything with ``set(player, **kw)``,
+    ``neutral(player, connected=...)`` and ``write()`` (a
+    :class:`~ssbu_gym.input.pads_block.PadsBlock` by default).
+
+    ``players`` is ``(player0, player1)`` where each entry is a policy or
+    :class:`CPU`.  A CPU slot's pad is left disconnected.
+    """
+
+    def __init__(self, env: Any, players: tuple, pads: Any = None,
+                 clock: Callable[[], float] = time.perf_counter,
+                 decision_timeout: float | None = None):
+        if len(players) != 2:
+            raise ValueError("players must be (player0, player1)")
+        self.players = tuple(check_opponent(p) for p in players)
+        if all(isinstance(p, CPU) for p in self.players):
+            raise ValueError("at least one side must be a policy")
+        self.env = env
+        if pads is None:
+            from ssbu_gym.input.pads_block import PadsBlock
+            pads = PadsBlock().open()
+        self.pads = pads
+        self.clock = clock
+        self.decision_timeout = decision_timeout
+        self.keeper = ScoreKeeper()
+        self._builder = gym_obs.PolicyObservation(
+            normalize=env.normalize_obs, damage_mode=env.damage_mode)
+        self._snap = None
+        self.late_decisions = [0, 0]
+        self._neutral = gym_action.neutral_action()
+
+    # -- helpers --------------------------------------------------------
+    def _cpu(self, side: int) -> bool:
+        return isinstance(self.players[side], CPU)
+
+    def _release(self) -> None:
+        for s in (0, 1):
+            self.pads.neutral(s, connected=not self._cpu(s))
+        self.pads.write()
+
+    # -- gym-like -------------------------------------------------------
+    def reset(self, *, seed: int | None = None, options: dict | None = None):
+        self._release()                      # no held input leaks across episodes
+        _, info = self.env.reset(seed=seed, options=options)
+        self._snap = self.env.last_snapshot
+        self.keeper.reset(self._snap)
+        self.late_decisions = [0, 0]
+        for p in self.players:
+            if not isinstance(p, CPU):
+                p.reset()
+        return self._states(), info
+
+    def _states(self) -> tuple:
+        return tuple(
+            None if self._cpu(s) else ego_state(
+                self._snap, s, frame_skip=self.env.frame_skip,
+                builder=self._builder)
+            for s in (0, 1))
+
+    def step(self) -> DuelStep:
+        states = self._states()
+        acts, secs = [None, None], [0.0, 0.0]
+        for s in (0, 1):
+            if self._cpu(s):
+                continue
+            t = self.clock()
+            raw = self.players[s].act(states[s])
+            secs[s] = self.clock() - t
+            late = (self.decision_timeout is not None
+                    and secs[s] > self.decision_timeout)
+            if late:                          # a late decision is a neutral one
+                self.late_decisions[s] += 1
+                raw = self._neutral
+            acts[s] = gym_action.decode_action(raw)
+        for s in (0, 1):
+            if acts[s] is None:
+                self.pads.neutral(s, connected=False)
+            else:
+                self.pads.set(s, **canonical_to_pad(acts[s]))
+        self.pads.write()
+        _, _, term, trunc, info = self.env.step(self._neutral)
+        self._snap = self.env.last_snapshot
+        self.keeper.update(self._snap)
+        return DuelStep(frame=int(self._snap.game_frame), terminated=bool(term),
+                        truncated=bool(trunc), end_reason=info.get("end_reason"),
+                        actions=tuple(acts), act_seconds=tuple(secs), info=info)
+
+    @property
+    def scores(self) -> list[Score]:
+        return self.keeper.scores
+
+    def close(self) -> None:
+        try:
+            self._release()
+        finally:
+            closer = getattr(self.pads, "close", None)
+            if callable(closer):
+                closer()
+            self.env.close()
+
+
+def duel_env_kwargs() -> dict:
+    """Keyword arguments for an ``SSBUGymEnv`` that a :class:`Duel` drives."""
+    from ssbu_gym.env.gym_env import NoopInputAdapter
+    return {"input_adapter": NoopInputAdapter()}
