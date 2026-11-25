@@ -1,0 +1,259 @@
+"""Load and check a submission directory.
+
+A submission is a directory (or zip of one) with::
+
+    submission.json     manifest, see MANIFEST_KEYS
+    policy.py           defines the class named by ``entry`` (``"policy:Policy"``)
+    ...                 any weights / data files it loads relative to itself
+
+``validate`` runs the policy on synthetic states, with no game, and reports
+everything that would make a tournament run fail: a bad manifest, a policy that
+cannot be built, actions of the wrong shape, NaNs, a decision that is too
+slow, or a ``reset()`` that does not restore the start state.
+
+    python -m ssbu_gym.submission path/to/submission
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+import time
+import zipfile
+import tempfile
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from ssbu_gym import duel
+from ssbu_gym.env import gym_action, gym_env
+from ssbu_gym.env.gym_obs import PolicyObservation
+
+FORMAT = "ssbu-submission-v1"
+MANIFEST = "submission.json"
+MANIFEST_KEYS = {"format": str, "name": str, "version": str, "entry": str}
+OPTIONAL_KEYS = {"author": str, "character": str, "requires": list,
+                 "description": str}
+#: Per-decision wall-clock budget the tournament uses (seconds).  A decision is
+#: 2 game frames = 1/30 s of game time, but the game waits for the policy.
+DECISION_BUDGET_S = 0.25
+MAX_SIZE_MB = 200
+
+
+class SubmissionError(Exception):
+    pass
+
+
+def read_manifest(directory: str) -> dict:
+    path = os.path.join(directory, MANIFEST)
+    if not os.path.isfile(path):
+        raise SubmissionError(f"missing {MANIFEST}")
+    try:
+        m = json.load(open(path))
+    except json.JSONDecodeError as exc:
+        raise SubmissionError(f"{MANIFEST} is not valid JSON: {exc}") from exc
+    for key, typ in {**MANIFEST_KEYS}.items():
+        if key not in m:
+            raise SubmissionError(f"{MANIFEST}: missing '{key}'")
+        if not isinstance(m[key], typ):
+            raise SubmissionError(f"{MANIFEST}: '{key}' must be {typ.__name__}")
+    for key, typ in OPTIONAL_KEYS.items():
+        if key in m and not isinstance(m[key], typ):
+            raise SubmissionError(f"{MANIFEST}: '{key}' must be {typ.__name__}")
+    if m["format"] != FORMAT:
+        raise SubmissionError(f"{MANIFEST}: format must be '{FORMAT}', got {m['format']!r}")
+    if m["entry"].count(":") != 1 or not all(m["entry"].split(":")):
+        raise SubmissionError(f"{MANIFEST}: entry must look like 'policy:Policy'")
+    return m
+
+
+def extract(path: str, into: str) -> str:
+    """Directory as-is, or a zip unpacked into ``into`` (path traversal refused)."""
+    if os.path.isdir(path):
+        return path
+    if not zipfile.is_zipfile(path):
+        raise SubmissionError(f"{path} is neither a directory nor a zip file")
+    root = os.path.realpath(into)
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            if not os.path.realpath(os.path.join(root, name)).startswith(root + os.sep):
+                raise SubmissionError(f"unsafe path in zip: {name}")
+        z.extractall(root)
+    entries = os.listdir(root)
+    if MANIFEST not in entries and len(entries) == 1 and \
+            os.path.isdir(os.path.join(root, entries[0])):
+        return os.path.join(root, entries[0])
+    return root
+
+
+def load_policy(directory: str, manifest: dict | None = None) -> Any:
+    """Import the entry class from ``directory`` and build it (no arguments)."""
+    manifest = manifest or read_manifest(directory)
+    module_name, cls_name = manifest["entry"].split(":")
+    file = os.path.join(directory, *module_name.split(".")) + ".py"
+    if not os.path.isfile(file):
+        raise SubmissionError(f"entry module not found: {module_name}.py")
+    added = directory not in sys.path
+    if added:
+        sys.path.insert(0, directory)                 # sibling imports
+    try:
+        spec = importlib.util.spec_from_file_location(
+            f"_submission_{module_name}", file)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        cls = getattr(mod, cls_name, None)
+        if cls is None:
+            raise SubmissionError(f"{module_name}.py has no '{cls_name}'")
+        pol = cls() if isinstance(cls, type) else cls
+    finally:
+        if added:
+            sys.path.remove(directory)
+    return duel.check_policy(pol)
+
+
+# ---------------------------------------------------------------------------
+# synthetic states
+# ---------------------------------------------------------------------------
+def synthetic_states(n: int, seed: int = 0) -> list[dict]:
+    """A varied sequence of ego states: moving fighters, damage, odd statuses."""
+    rng = np.random.default_rng(seed)
+    builder = PolicyObservation()
+    statuses = [0, 1, 2, 14, 16, 27, 28, 31, 54, 71, 73, 117, 119, 181, 470, 478]
+    out = []
+    x = [-30.0, 30.0]
+    for i in range(n):
+        fs = []
+        for k in (0, 1):
+            x[k] = float(np.clip(x[k] + rng.normal(0, 3), -120, 120))
+            fs.append(gym_env.make_fighter(
+                x=x[k], y=float(rng.normal(0, 20)), damage=float(rng.uniform(0, 150)),
+                action_state=int(rng.choice(statuses)), vx=float(rng.normal(0, 1)),
+                vy=float(rng.normal(0, 1)), dx=float(x[1 - k] - x[k]),
+                dy=float(rng.normal(0, 10)), facing_rel=int(rng.choice([-1, 1])),
+                on_ground=int(rng.random() < 0.5)))
+        side = i % 2                       # both sides get exercised
+        me, other = fs[side], fs[1 - side]
+        out.append({"obs": builder.build([me, other]), "self": me,
+                    "opponent": other, "frame": 2 * i, "stage_id": 3,
+                    "blast": (-240.0, 240.0, 180.0, -140.0), "side": side,
+                    "frame_skip": 2})
+    return out
+
+
+@dataclass
+class Report:
+    name: str = ""
+    ok: bool = True
+    errors: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    decisions: int = 0
+    mean_ms: float = 0.0
+    max_ms: float = 0.0
+
+    def fail(self, msg: str) -> None:
+        self.ok = False
+        self.errors.append(msg)
+
+    def lines(self) -> list[str]:
+        out = [f"submission: {self.name or '?'}"]
+        if self.decisions:
+            out.append(f"  {self.decisions} decisions, mean {self.mean_ms:.2f} ms, "
+                       f"max {self.max_ms:.2f} ms (budget {DECISION_BUDGET_S * 1000:.0f} ms)")
+        out += [f"  warning: {w}" for w in self.warnings]
+        out += [f"  ERROR: {e}" for e in self.errors]
+        out.append("  OK" if self.ok else "  FAILED")
+        return out
+
+
+def _check_action(raw: Any) -> None:
+    can = gym_action.decode_action(raw)                # raises on a bad shape
+    for key in ("stick", "cstick"):
+        if not np.all(np.isfinite(can[key])):
+            raise ValueError(f"{key} is not finite")
+    arr = np.asarray(raw["buttons"] if isinstance(raw, dict) else raw, np.float64)
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("action contains NaN or inf")
+
+
+def validate(path: str, decisions: int = 200, seed: int = 0,
+             budget_s: float = DECISION_BUDGET_S) -> Report:
+    rep = Report()
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            directory = extract(path, tmp)
+            size = sum(os.path.getsize(os.path.join(r, f))
+                       for r, _, fs in os.walk(directory) for f in fs) / 1e6
+            if size > MAX_SIZE_MB:
+                rep.fail(f"submission is {size:.0f} MB; the limit is {MAX_SIZE_MB} MB")
+            manifest = read_manifest(directory)
+            rep.name = f"{manifest['name']} {manifest['version']}"
+            if manifest.get("character", "donkey") != "donkey":
+                rep.warnings.append("only the donkey character is supported")
+            policy = load_policy(directory, manifest)
+        except SubmissionError as exc:
+            rep.fail(str(exc))
+            return rep
+        except Exception as exc:                           # noqa: BLE001
+            rep.fail(f"could not build the policy: {type(exc).__name__}: {exc}")
+            return rep
+
+        states = synthetic_states(decisions, seed)
+
+        def run() -> list:
+            policy.reset()
+            acts = []
+            for st in states:
+                t = time.perf_counter()
+                raw = policy.act(dict(st, self=dict(st["self"]),
+                                      opponent=dict(st["opponent"])))
+                dt = time.perf_counter() - t
+                _check_action(raw)
+                acts.append(gym_action.decode_action(raw))
+                times.append(dt)
+            return acts
+
+        times: list = []
+        try:
+            first = run()
+        except Exception as exc:                           # noqa: BLE001
+            rep.fail(f"act() failed on a valid state: {type(exc).__name__}: {exc}")
+            return rep
+        rep.decisions = len(times)
+        rep.mean_ms = 1000 * float(np.mean(times))
+        rep.max_ms = 1000 * float(np.max(times))
+        if max(times) > budget_s:
+            rep.fail(f"a decision took {rep.max_ms:.0f} ms; the budget is "
+                     f"{budget_s * 1000:.0f} ms")
+        elif float(np.mean(times)) > budget_s / 4:
+            rep.warnings.append("mean decision time is over a quarter of the budget")
+
+        try:                                               # reset() must restore the start
+            second = run()
+            same = all(np.array_equal(a["buttons"], b["buttons"])
+                       and np.allclose(a["stick"], b["stick"])
+                       for a, b in zip(first, second))
+            if not same:
+                rep.warnings.append(
+                    "two runs after reset() differ: fine if the policy samples "
+                    "with an unseeded RNG, but results will not be reproducible")
+        except Exception as exc:                           # noqa: BLE001
+            rep.fail(f"reset() then act() failed: {type(exc).__name__}: {exc}")
+    return rep
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Check a submission without a game.")
+    ap.add_argument("path", help="submission directory or .zip")
+    ap.add_argument("--decisions", type=int, default=200)
+    ap.add_argument("--budget-ms", type=float, default=DECISION_BUDGET_S * 1000)
+    a = ap.parse_args(argv)
+    rep = validate(a.path, a.decisions, budget_s=a.budget_ms / 1000)
+    print("\n".join(rep.lines()))
+    return 0 if rep.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

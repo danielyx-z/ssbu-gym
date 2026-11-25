@@ -1,0 +1,185 @@
+# Writing a submission
+
+A submission is a **policy**: a small Python object that is shown the game state
+every decision and answers with controller input. The tournament runs it against
+the CPU or against another submission, on the same game, with the same rules.
+
+`examples/dk_ppo_v21/` is a complete working submission (a recurrent network,
+numpy only). Read it next to this page.
+
+## 1. The format
+
+A directory (or a zip of one) containing:
+
+```
+my_submission/
+  submission.json     manifest (required)
+  policy.py           defines the entry class (name set in the manifest)
+  weights.npz ...     any files the policy loads, relative to itself
+```
+
+`submission.json`:
+
+| key | required | meaning |
+|---|---|---|
+| `format` | yes | exactly `"ssbu-submission-v1"` |
+| `name` | yes | short name, shown in results |
+| `version` | yes | your version string |
+| `entry` | yes | `"module:Class"`, e.g. `"policy:Policy"` |
+| `author`, `description` | no | free text |
+| `character` | no | only `"donkey"` is supported (see section 6) |
+| `requires` | no | packages you import, for the host to check (`numpy`, `ssbu-gym` are always there) |
+
+Zip files may hold the files at the top level or inside one folder. Unsafe paths
+(`../x`) are refused. A submission may be at most 200 MB.
+
+## 2. The policy interface
+
+```python
+class Policy:
+    def __init__(self):            # no arguments; load files relative to this file
+        ...
+    def reset(self):               # start of every episode: clear all memory
+        ...
+    def act(self, state: dict):    # once per decision; return an action
+        ...
+```
+
+* `Policy()` is built once per match. Load weights in `__init__`, not in `act`.
+* `reset()` is called before every episode. Anything that carries over (a
+  recurrent state, "last action", counters) **must be cleared here**.
+* `act()` is called once per decision. A decision is **2 game frames (30 per
+  second of game time)**. The game waits for you, so a slow policy does not make
+  the game lag, but each decision has a wall-clock budget (section 5).
+* The same class plays player 1 or player 2. You never need to know which: the
+  state is always from your point of view.
+
+If you want randomness, seed it in `reset()` (`np.random.default_rng(seed)`).
+`python -m ssbu_gym.submission` warns when two runs after `reset()` differ.
+
+## 3. The state
+
+`act` receives a dict. Fighter values are plain numbers.
+
+| key | meaning |
+|---|---|
+| `obs` | flat `float32` vector, 112 values: your fighter first, then the opponent (raw physical values, damage in percent). A ready input for a network; see `ssbu_gym.env.gym_obs.FEATURE_NAMES`. |
+| `self`, `opponent` | the two fighters as dicts (fields below). Copies: changing them has no effect. |
+| `frame` | game frame counter |
+| `stage_id`, `blast` | stage id; blast zone `(left, right, top, bottom)` |
+| `side` | 0 or 1: which player you are. Do not rely on it for the map: the stage is symmetric, positions are world `x`, and `dx`/`facing_rel` are already relative. |
+| `frame_skip` | game frames per decision (2) |
+
+Fighter fields (`state["self"]["x"]`):
+
+| field | meaning |
+|---|---|
+| `x`, `y` | world position. The main stage ledge is at `x = ±83.6`, `y = -27.4` |
+| `vx`, `vy` | velocity, derived from position |
+| `facing` | +1 right, -1 left |
+| `damage` | percent shown on the HUD |
+| `action_state` | the game's status id (idle 0, jump squat 10, guard 27/28/29, hitstun 71–75, helpless fall 16, ledge 117–124, up special 478, KO 181/470, ...). Ids ≥ 500 are character-specific. |
+| `action_frame` | frames into the current action |
+| `on_ground`, `jumps_left`, `is_actionable` | movement state |
+| `shield`, `hitstun` | derived from the status id |
+| `dx`, `dy`, `facing_rel` | opponent minus self; `facing_rel` +1 when the opponent is in front |
+| `dist_to_blast` | distance to the nearest blast zone |
+| `is_on_rebirth` | on the revival platform |
+| `buttons`, `stick_x`, `stick_y`, `cstick_x`, `cstick_y`, `trigger` | the fighter's current controller input (yours **and** the opponent's) |
+| `stock` | **unreliable**: it often reads -1. Count deaths from `action_state` 181/470 instead. |
+
+Not in the state: projectiles and items (matches have items off), the
+opponent's character (it is always Donkey Kong).
+
+## 4. The action
+
+Return a dict:
+
+```python
+{"buttons": [12 values, 0 or 1],   # A B X Y L R ZL ZR PLUS MINUS DPAD_L DPAD_R
+ "stick":   (x, y),                # -1..1, left stick
+ "cstick":  (x, y)}                # -1..1, right stick
+```
+
+A flat vector of 16 numbers (12 buttons, stick, cstick) is also accepted. Values
+are clipped to range. The action is held for the whole decision (2 frames).
+
+* **Shield** is `ZL` (or `L`/`R`), **attack** `A`, **special** `B`, **jump** `X`/`Y`.
+* `ZL` and `ZR` are sent as a full left trigger.
+* Do not press `PLUS`: it pauses the game.
+
+## 5. Limits and timing
+
+These are the current defaults; the host may change them and says so in the
+event rules.
+
+| | |
+|---|---|
+| Decision budget | 250 ms per `act()`. A decision that is late is replaced by a neutral action and counted. |
+| Episode length | up to 1800 decisions (about 1 minute of game time) |
+| Size | 200 MB |
+| Dependencies | numpy and ssbu-gym are present. Anything else must be in your zip. `requires` is informational for now: nothing installs packages for you. |
+| Network and files | **Planned, not built yet:** the tournament will run your policy in a separate process with no network and no access to the game's memory. Write your policy so it only reads files in its own submission folder. |
+
+`validate` (below) measures your decision time. Aim for under 10 ms.
+
+## 6. How a match is scored
+
+* **Character:** both players are Donkey Kong on Final Destination (`stage=end`),
+  items and hazards off, 255 stocks and a 999-minute timer, so the episode length
+  is what ends a match. *(The mirror rule is the current plan, not yet confirmed.)*
+* **Per episode** from your side:
+  `score = damage dealt − damage taken + 500 × (opponent deaths − your deaths)`
+* A **match** is several episodes. **Sides alternate** every episode and each
+  seed is played on both sides, so a policy that only works on one side or one
+  seed gains nothing. Your match score is the sum; the higher score wins.
+* An episode where your policy crashes is recorded with the error, and the
+  opponent is not credited for it.
+* Playing against the CPU uses level 7 unless the event says otherwise.
+
+## 7. Check it without a game
+
+```bash
+pip install -e .                               # the ssbu-gym repo
+python -m ssbu_gym.submission my_submission    # or my_submission.zip
+```
+
+It builds your policy from the manifest, runs 200 decisions on synthetic states
+(both sides, odd statuses), and checks: manifest, import, action shape, NaN,
+decision time, and that `reset()` restores the start. Exit code 0 means it
+passed. Passing does not mean it plays well, only that it will not fail to run.
+
+## 8. Test against another policy
+
+No game is needed to test the plumbing; a game is needed to see real play.
+With the game running (see `docs/ENVIRONMENT.md`):
+
+```python
+from ssbu_gym import duel, match, submission
+
+a = submission.load_policy("my_submission")
+b = submission.load_policy("examples/dk_ppo_v21")      # any policy, or duel.CPU(7)
+
+result = match.play_match(a, b, make_duel, episodes=10, seed=0)
+print(result.summary())
+```
+
+`make_duel` builds a `duel.Duel` for a pair of players; `docs/ENVIRONMENT.md`
+shows one.
+
+## 9. Using the sample as a base
+
+`examples/dk_ppo_v21/policy.py` shows the pieces most policies need:
+
+* building your own observation from `state["self"]` / `state["opponent"]`
+  (the sample uses damage buckets and one extra memory feature, "up special
+  already used", which it tracks itself because the state has no memory);
+* loading weights relative to the file;
+* a seeded RNG in `reset()`;
+* decoding a model output into `buttons` and `stick`.
+
+It was trained with behaviour cloning on recorded play and PPO against the
+level-7 CPU. It is a baseline, not a strong player: against the CPU it deals
+slightly more damage than it takes and loses a stock in about one episode in
+seven. The numpy network reproduces the torch model's logits to 4e-6
+(`tests/test_submission.py`).
