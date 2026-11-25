@@ -146,10 +146,11 @@ def synthetic_states(n: int, seed: int = 0) -> list[dict]:
                         [] if i % 3 else [
                             {"pool": 1, "kind": 21, "name": "mario_fireball", "owner": side,
                              "x": me["x"] + 10.0, "y": me["y"] + 4.0, "vx": 1.4, "vy": -0.3,
-                             "age": 5, "status": 0},
+                             "age": 5, "status": 0,
+                             "hitboxes": [{"damage": 5.0, "size": 2.4, "angle": 361, "kbg": 20, "fkb": 0, "bkb": 35}]},
                             {"pool": 1, "kind": 21, "name": "mario_fireball", "owner": 1 - side,
                              "x": other["x"], "y": other["y"], "vx": -1.4, "vy": 0.2,
-                             "age": 2, "status": 0}], side, me)})
+                             "age": 2, "status": 0, "hitboxes": []}], side, me)})
     return out
 
 

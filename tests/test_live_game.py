@@ -276,6 +276,17 @@ class ProjectileLiveTest(unittest.TestCase):
             self.assertTrue(all(p["owner"] == "opponent" for p in st["projectiles"]
                                 if p["name"] == "mario_fireball"))
 
+    def test_the_fireball_hitbox_has_the_games_damage_and_size(self):
+        d, seen = self.fireball_run(0)
+        boxes = [h for c, p, f in seen if p["name"] == "mario_fireball" for h in p["hitboxes"]]
+        self.assertTrue(boxes, "no live hitbox on the fireball")
+        seen = {(h["damage"], round(h["size"], 2), h["angle"], h["kbg"], h["bkb"]) for h in boxes}
+        # the fireball weakens as it travels: three hitbox versions, the first at full strength
+        self.assertIn((5.0, 2.4, 361, 20, 35), seen)
+        self.assertLessEqual(seen, {(5.0, 2.4, 361, 20, 35), (5.0, 2.2, 361, 15, 28),
+                                    (4.0, 2.0, 361, 10, 22)})
+        self.assertGreater(len(seen), 1, "the hitbox never changed as the fireball travelled")
+
     def test_without_a_projectile_the_list_is_empty(self):
         d = self.game.make_duel((Scripted(), Scripted()), max_steps=100)
         self.addCleanup(d.env.close)
@@ -283,6 +294,41 @@ class ProjectileLiveTest(unittest.TestCase):
         for _ in range(10):
             d.step()
         self.assertEqual([p for p in d._states()[0]["projectiles"] if p["pool"] == 1], [])
+
+
+@unittest.skipUnless(LIVE, "set SSBU_LIVE=1 to run on the real game")
+class PikachuProjectileTest(unittest.TestCase):
+    """A second character (Pikachu's thunder jolt: two hitboxes, 6.0 / size 3.0 and 5.0 / size 1.8, weaker later)."""
+
+    def test_thunder_jolt_hitboxes(self):
+        ud = os.path.expanduser("~/.local/share/ssbu-recomp/userdata_full")
+        if not os.path.isdir(ud):
+            self.skipTest("needs the unlocked save")
+
+        class Fire:
+            t = 0
+            def reset(s): s.t = 0
+            def act(s, st):
+                s.t += 1
+                b = np.zeros(12, np.float32)
+                b[1] = 1 if s.t == 3 else 0
+                return {"buttons": b, "stick": (0.0, 0.0), "cstick": (0.0, 0.0)}
+        with launch.Game(launch.duel_match("pikachu", "donkey"), speed=4, userdata=ud) as game:
+            pol = (Fire(), Scripted())
+            d = game.make_duel(pol, max_steps=900)
+            d.reset(seed=1)
+            for _ in range(300):
+                d.step()
+            pol[0].t = 0
+            boxes = set()
+            for _ in range(60):
+                d.step()
+                for p in d._states()[0]["projectiles"]:
+                    if p["kind"] == 77:
+                        boxes.update((h["damage"], round(h["size"], 2)) for h in p["hitboxes"])
+            self.assertIn((6.0, 3.0), boxes)          # full strength, two hitboxes
+            self.assertIn((5.0, 1.8), boxes)
+            self.assertLessEqual(boxes, {(6.0, 3.0), (5.0, 1.8), (5.0, 3.0), (4.0, 1.8)})
 
 
 if __name__ == "__main__":

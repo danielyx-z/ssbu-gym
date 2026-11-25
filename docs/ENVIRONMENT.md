@@ -177,7 +177,27 @@ is unchanged, so existing policies keep working; use the list. Checked on the re
 either player: owner, position (relative to the fighters, matched against the rendered frames) and speed
 (about 1.4 per frame, away from the caster). Kinds seen so far for other characters (Samus, Pikachu, Link) have
 stable numbers per character, but only kind 21 (`mario_fireball`) is named; the rest appear as `kind_<n>` until
-someone watches them. Not available: hitbox data (size, damage), so a projectile's danger is up to the policy.
+someone watches them. Hitboxes are in `hitboxes` (see below).
+
+**Hitboxes.** Each projectile carries `hitboxes`: the live hitboxes right now, each
+`{"damage", "size", "angle", "kbg", "fkb", "bkb"}` (size is the radius in world units; angle 361 is the
+game's "Sakurai" angle). They come from the object's AttackModule (accessor + 0xA0; module + 0x68 is an array of
+0x130-byte AttackData, damage at +0x20, size +0x24, angle +0x28, kbg +0x2C, fkb +0x30, bkb +0x34; a hitbox is
+live when its pointer at +0x100 is set). An empty list means no hitbox is live (a charging shot, a cape).
+Found by dumping the module while Mario's fireball and jab were active, and checked on the real game:
+
+| projectile | live hitboxes (damage / size / angle, kbg, bkb) | notes |
+|---|---|---|
+| Mario fireball (kind 21) | 5.0 / 2.4 / 361, 20, 35, then 5.0 / 2.2 / 361, 15, 28, then 4.0 / 2.0 / 361, 10, 22 | weakens as it travels (the game's own fireball falloff) |
+| Pikachu thunder jolt (kind 77) | 6.0 / 3.0 and 5.0 / 1.8, later 5.0 / 3.0 and 4.0 / 1.8 | two hitboxes |
+| Link's kind 31 | 4.0 / 1.35 / 361, 71, 10 | |
+| Samus charge shot (kind 37), full charge | 28.0 / 8.0 / angle 40, 50, 46 | seen once |
+
+`damage` is the base value in the hitbox, not what the opponent will lose: the game multiplies it (the first
+fireball hit took 5.04 off Donkey Kong, a thunder jolt 6.30). The position of a hitbox is the projectile's own
+`x`, `y` (plus a per-hitbox offset the game keeps elsewhere, not read yet); fighters' own attack hitboxes are in
+the same module but need the bone positions to place them, which is not done. Objects without an AttackModule
+return none (values outside damage 0 to 200, size 0 to 100, angle -1 to 361 are dropped as garbage).
 
 Caveats: velocity comes from consecutive decisions, so when a slot is reused by a new projectile within 40 units
 the first reading can show a false speed (a Pikachu jolt read 13 per frame once); trust `age >= 2` values.

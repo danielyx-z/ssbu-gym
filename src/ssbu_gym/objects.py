@@ -54,6 +54,28 @@ WEAPON_NAMES: dict[int, str] = {
 }
 
 
+#: AttackModule layout (found live, see docs/ENVIRONMENT.md): accessor + 0xA0 -> module;
+#: module + 0x68 -> array of AttackData, 0x130 bytes each; in an element, +0x20 damage f32,
+#: +0x24 size f32, +0x28 angle i32, +0x2C base-knockback growth i32, +0x30 fixed knockback i32,
+#: +0x34 base knockback i32.  A hitbox is live when its +0x100 pointer is set (the game
+#: allocates it while the hitbox is active and clears it when the hitbox ends).
+ACC_ATTACK = 0xA0
+ATTACK_ARRAY = 0x68
+ATTACK_STRIDE = 0x130
+ATTACK_SLOTS = 8
+
+
+@dataclass
+class Hitbox:
+    slot: int
+    damage: float
+    size: float            # radius, world units
+    angle: int
+    kbg: int
+    fkb: int
+    bkb: int
+
+
 @dataclass
 class GameObject:
     pool: int
@@ -64,6 +86,7 @@ class GameObject:
     y: float
     status_kind: int
     status_flag: int
+    hitboxes: list = field(default_factory=list)
 
     @property
     def category(self) -> int:
@@ -128,10 +151,40 @@ class ObjectReader:
                     continue
                 status_mod = m.u64(acc + _es.ACC_STATUS)
                 sk = m.u32(status_mod + _es.STATUS_KIND) if status_mod else None
+                try:
+                    hitboxes = self._hitboxes(acc)
+                except Exception:                              # noqa: BLE001
+                    hitboxes = []                              # never lose the object over its hitboxes
+                    self.errors += 1
                 out.append(GameObject(
                     pool=k, id=oid, kind=kind, owner=int(owner) if k == POOL_WEAPON else -1,
                     x=float(x), y=float(y), status_kind=int(sk) if sk is not None else -1,
-                    status_flag=int(flag)))
+                    status_flag=int(flag), hitboxes=hitboxes))
+        return out
+
+
+    def _hitboxes(self, acc: int) -> list[Hitbox]:
+        """The live hitboxes of the battle object whose accessor is ``acc``."""
+        m = self.mem
+        module = m.u64(acc + ACC_ATTACK)
+        block = m.u64(module + ATTACK_ARRAY) if module and m.is_mapped(module, 0x80) else None
+        if not block or not m.is_mapped(block, ATTACK_STRIDE * ATTACK_SLOTS):
+            return []
+        raw = m.read(block, ATTACK_STRIDE * ATTACK_SLOTS)
+        if not raw or len(raw) < ATTACK_STRIDE * ATTACK_SLOTS:
+            return []
+        out = []
+        for i in range(ATTACK_SLOTS):
+            e = i * ATTACK_STRIDE
+            if not struct.unpack_from("<Q", raw, e + 0x100)[0]:
+                continue
+            dmg, size = struct.unpack_from("<ff", raw, e + 0x20)
+            ang, kbg, fkb, bkb = struct.unpack_from("<4i", raw, e + 0x28)
+            # an object without a real AttackModule reads as garbage here: keep sane values only
+            if not (math.isfinite(dmg) and math.isfinite(size) and 0.0 <= dmg <= 200.0
+                    and 0.0 <= size <= 100.0 and -1 <= ang <= 361) or (dmg == 0.0 and size == 0.0):
+                continue
+            out.append(Hitbox(i, float(dmg), float(size), ang, kbg, fkb, bkb))
         return out
 
 
@@ -169,7 +222,9 @@ class ObjectTracker:
             seen[o.key] = t
             out.append({"pool": o.pool, "kind": o.kind, "name": o.name, "owner": o.owner,
                         "x": o.x, "y": o.y, "vx": t.vx, "vy": t.vy,
-                        "age": frame - t.born, "status": o.status_kind})
+                        "age": frame - t.born, "status": o.status_kind,
+                        "hitboxes": [{"damage": h.damage, "size": h.size, "angle": h.angle,
+                                      "kbg": h.kbg, "fkb": h.fkb, "bkb": h.bkb} for h in o.hitboxes]})
         self.tracks = seen
         return out
 
