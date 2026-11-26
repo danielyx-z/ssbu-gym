@@ -12,7 +12,7 @@ import numpy as np
 from ssbu_gym import submission
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAMPLE = os.path.join(ROOT, "examples", "dk_ppo_v21")
+SAMPLE = os.path.join(ROOT, "examples", "dk_bc")
 
 GOOD = {"format": "ssbu-submission-v1", "name": "t", "version": "1",
         "entry": "policy:Policy"}

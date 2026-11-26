@@ -1,7 +1,7 @@
 """Run a submission folder on the real game, the way the tournament does.
 
     python examples/run_local.py examples/starter            # against the level-7 CPU
-    python examples/run_local.py examples/starter examples/dk_ppo_v21   # against another policy
+    python examples/run_local.py examples/starter examples/dk_bc   # against another policy
 
 Needs the game built (see README, `ssbu-arena doctor`).  This is the loop that
 ``ssbu-arena run`` wraps; read it to see how the env, your policy and the score fit.

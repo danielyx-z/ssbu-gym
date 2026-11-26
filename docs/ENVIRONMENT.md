@@ -38,7 +38,7 @@ There is no simulator or mock: everything runs on the real game.
 from ssbu_gym import duel, launch, match, submission
 
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus, fight is on
-    policy = submission.load_policy("examples/dk_ppo_v21")
+    policy = submission.load_policy("examples/dk_bc")
     d = game.make_duel((policy, duel.CPU(7)), max_steps=1800)
     d.reset(seed=0)
     for _ in range(1800):

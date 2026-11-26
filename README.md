@@ -14,7 +14,7 @@ someone else's policy.
 
 ```bash
 pip install -e ".[dev]"
-python -m ssbu_gym.submission examples/dk_ppo_v21     # format, speed, action shape
+python -m ssbu_gym.submission examples/dk_bc     # format, speed, action shape
 ```
 
 Expected: `OK` and a mean decision time well under a millisecond.
@@ -52,7 +52,7 @@ Put it in a folder with a `submission.json`, and that folder is a submission.
 | [`docs/SUBMISSION.md`](docs/SUBMISSION.md) | the format, the state and action reference, limits, scoring, how to check and test a submission |
 | [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) | how the game, the state and the pads connect; launching the game; playing the CPU; what works and what does not |
 | [`docs/PLAN.md`](docs/PLAN.md) | the design plan and decisions |
-| [`examples/dk_ppo_v21/`](examples/dk_ppo_v21) | a complete working submission: a GRU policy (behaviour cloning then PPO), numpy only |
+| [`examples/dk_bc/`](examples/dk_bc) | a complete working submission: a GRU policy (behaviour cloning only, a modest baseline), numpy only |
 
 ## Layout
 
@@ -91,12 +91,12 @@ Bigger game window: `launch.Game(..., window=(1600, 900))` or `ssbu-arena run ..
 
 Pin a tournament with `ssbu-arena manifest write tournament.json` (game version, runtime commit and tree hash, main.elf hash, match settings; write it from the `rl-runtime` branch) and `ssbu-arena manifest check tournament.json`.
 
-The sample submission `examples/dk_ppo_v21` is the `rl_v21_launch` checkpoint of the project's Donkey Kong policy (BC, then PPO against the level-7 CPU), exported to numpy with `ssbu-rl/src/rl/scripts/export_numpy_policy.py`.
+The sample submission `examples/dk_bc` is the project's first behavioural clone of recorded Donkey Kong play (no reinforcement learning), exported to numpy with `ssbu-rl/src/rl/scripts/export_numpy_policy.py`.
 
 ## Examples
 
 * `examples/starter/`: a 30-line hand-written submission folder (`submission.json` + `policy.py`). Copy it and edit.
-* `examples/dk_ppo_v21/`: a trained recurrent policy (numpy only), the full-size example.
+* `examples/dk_bc/`: a behaviour-cloned recurrent policy (numpy only), the full-size example.
 * `examples/run_local.py <submission> [other submission]`: plays a submission on the real game against the CPU or another policy and prints the scores.
 * `examples/probe_objects.py <character>`: lists the projectile/item kinds a character makes (for mapping new ones).
 

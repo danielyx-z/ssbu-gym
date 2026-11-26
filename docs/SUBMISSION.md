@@ -4,7 +4,7 @@ A submission is a **policy**: a small Python object that is shown the game state
 every decision and answers with controller input. The tournament runs it against
 the CPU or against another submission, on the same game, with the same rules.
 
-`examples/dk_ppo_v21/` is a complete working submission (a recurrent network,
+`examples/dk_bc/` is a complete working submission (a recurrent network,
 numpy only). Read it next to this page.
 
 ## 1. The format
@@ -179,7 +179,7 @@ Against another policy, either side is a policy or `duel.CPU(level)`:
 ```python
 with launch.Game(launch.DUEL_MATCH, speed=4) as game:      # two human fighters
     a = submission.load_policy("my_submission")
-    b = submission.load_policy("examples/dk_ppo_v21")
+    b = submission.load_policy("examples/dk_bc")
     result = match.play_match(a, b, lambda players: game.make_duel(players, max_steps=900),
                               episodes=6, seed=0)
 ```
@@ -188,7 +188,7 @@ Sides alternate every episode with the same seeds. Use `SOLO_MATCH` for the CPU.
 
 ## 9. Using the sample as a base
 
-`examples/dk_ppo_v21/policy.py` shows the pieces most policies need:
+`examples/dk_bc/policy.py` shows the pieces most policies need:
 
 * building your own observation from `state["self"]` / `state["opponent"]`
   (the sample uses damage buckets and one extra memory feature, "up special
@@ -197,8 +197,6 @@ Sides alternate every episode with the same seeds. Use `SOLO_MATCH` for the CPU.
 * a seeded RNG in `reset()`;
 * decoding a model output into `buttons` and `stick`.
 
-It was trained with behaviour cloning on recorded play and PPO against the
-level-7 CPU. It is a baseline, not a strong player: against the CPU it deals
-slightly more damage than it takes and loses a stock in about one episode in
-seven. The numpy network reproduces the torch model's logits to 4e-6
-(`tests/test_submission.py`).
+It is the first behavioural clone of recorded Donkey Kong play, with no reinforcement
+learning on top. It is a baseline to beat, not a strong player. The numpy network
+reproduces the torch model's logits to 4e-6 (`tests/test_submission.py`).

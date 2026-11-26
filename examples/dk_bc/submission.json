@@ -1,0 +1,13 @@
+{
+  "format": "ssbu-submission-v1",
+  "name": "dk-bc",
+  "version": "1.0.0",
+  "author": "ssbu-gym examples",
+  "entry": "policy:Policy",
+  "character": "donkey",
+  "requires": [
+    "numpy",
+    "ssbu-gym"
+  ],
+  "description": "Recurrent policy: behaviour cloning of recorded Donkey Kong play, no reinforcement learning. A modest baseline to beat. Numpy only."
+}

@@ -1,10 +1,11 @@
-"""Sample submission: Donkey Kong recurrent policy (BC + PPO), numpy only.
+"""Sample submission: Donkey Kong recurrent policy (behaviour cloning), numpy only.
 
-The weights are the ``rl_v21_launch`` checkpoint of the project's own
-training run (behaviour cloning of recorded play, then PPO against the level-7
-CPU).  It is a small GRU over the last 8 decisions plus the previous action,
-with one softmax over 124 observed action combinations and a "repeat the
-previous action" token.
+The weights are the project's first behavioural clone of recorded Donkey Kong play
+(no reinforcement learning on top), so it is a modest player: it moves, attacks and
+recovers like the recordings, and loses to the level-7 CPU more often than not.  It is
+a starting point to beat, not a strong opponent.  It is a small GRU over the last 8
+decisions plus the previous action, with one softmax over 136 observed action
+combinations and a "repeat the previous action" token.
 
 This file is also the reference for the policy interface:
 
@@ -104,6 +105,8 @@ class Policy:
     def _observation(self, state: dict) -> np.ndarray:
         self._track_up_special(state["self"])
         base = self.builder.build([state["self"], state["opponent"]])
+        if self.net.obs_dim == len(base):              # a network without the memory feature
+            return base.astype(np.float32)
         return np.concatenate([base, [1.0 if self.upb_used else 0.0]]
                               ).astype(np.float32)
 
