@@ -214,5 +214,19 @@ class CliTests(unittest.TestCase):
         self.assertTrue(data["objects"])
 
 
+class ProjectileModelTest(unittest.TestCase):
+    """The projectile fields reach the model and its JSON (no game needed)."""
+
+    def test_mock_projectile_has_owner_velocity_and_hitbox(self):
+        src = lv.MockSource(hz=60.0)
+        m = src.read()
+        o = m.objects[0]
+        self.assertEqual((o.name, o.owner), ("mario_fireball", 0))
+        self.assertEqual(o.hitboxes[0]["size"], 2.4)
+        js = m.to_json()["objects"][0]
+        self.assertEqual((js["name"], js["owner"], js["hitboxes"][0]["damage"]), ("mario_fireball", 0, 5.0))
+        self.assertIn("5.0%/r2.4", o.label)
+
+
 if __name__ == "__main__":
     unittest.main()

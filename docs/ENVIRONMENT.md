@@ -215,3 +215,17 @@ its fighter. They are handled, not explained:
 * `Duel.reset` retries a refused reset (4 retries, 1 to 4 s apart, counted in `duel.reset_retries`). If it still
   fails, the error carries the last `debug reset:` lines of the game log and a copy of the log
   (`~/.cache/ssbu_gym/reset_failure_<time>.log`).
+
+## Seeing projectiles: the live view
+
+`python -m ssbu_gym.scripts.live_view` draws the match from the game's memory. Weapons and items come from the
+object reader (`--objects reader`, the default; `--objects extra` uses the old extra block, which has no hitboxes).
+Each projectile is a dot in its owner's colour (player 1 blue, player 2 orange, purple/teal when it has no owner),
+with a dashed ring of the live hitbox radius, an arrow for ten frames of travel, and a label such as
+`kind_37 17.3%/r5.2` (damage and radius). The field table lists them with their knockback numbers.
+`--focus 120` zooms the map on the stage and `--no-panel` hides the table, for a narrow window next to the game.
+While the game is paused (lockstep) the view keeps refreshing the projectiles.
+
+Checked against a ranged CPU (Samus and Link at level 7, `tests/test_live_game.py::RangedCpuLiveTest`): the CPU's
+charge shots, missiles, boomerang, arrows and bombs arrive as the opponent's with live hitboxes (a fully charged
+Samus shot 28.0 / r8.0, Link's boomerang 8.0 / r4.0 falling to 3.0 / r3.6, a Link bomb explosion 7.0 / r14.0).

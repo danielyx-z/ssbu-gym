@@ -155,6 +155,12 @@ class BattleObject:
     status: int | None = None
     motion: int | None = None
     category: int | None = None
+    # filled by the object reader (ssbu_gym.objects); the extra block only knows the above
+    name: str | None = None
+    owner: int = -1                      # 0 / 1 = player 1 / 2, -1 = none
+    vx: float = 0.0
+    vy: float = 0.0
+    hitboxes: list = field(default_factory=list)   # dicts: damage, size, angle, kbg, fkb, bkb
 
     @property
     def key(self) -> tuple[int, int]:
@@ -162,6 +168,9 @@ class BattleObject:
 
     @property
     def label(self) -> str:
+        if self.name:
+            tip = " ".join(f"{h['damage']:.1f}%/r{h['size']:.1f}" for h in self.hitboxes)
+            return f"{self.name} {tip}".strip()
         bits = [f"p{self.pool}", f"{self.oid:x}"]
         if self.status is not None:
             bits.append(f"s{self.status}")
@@ -266,7 +275,8 @@ class FrameModel:
             ],
             "objects": [
                 {"pool": o.pool, "id": o.oid, "x": o.x, "y": o.y,
-                 "status": o.status, "motion": o.motion}
+                 "status": o.status, "motion": o.motion, "name": o.name, "owner": o.owner,
+                 "vx": o.vx, "vy": o.vy, "hitboxes": o.hitboxes}
                 for o in self.objects
             ],
             "extra": None if self.extras is None else {
@@ -315,9 +325,13 @@ class EventTracker:
 class ShmSource:
     def __init__(self, shm: str, extra: str = "auto",
                  extra_path: str = "/dev/shm/ssbu_extra.bin",
-                 extra_fps: float = 12.0):
+                 extra_fps: float = 12.0, objects: str = "reader"):
         from ssbu_gym.env.gym_env import RawSnapshotReader
         self.reader = RawSnapshotReader(path=shm, timeout=0.05)
+        self._obj_thread: _ObjectThread | None = None
+        if objects == "reader":
+            self._obj_thread = _ObjectThread()
+            self._obj_thread.start()
         self.extra_mode = extra
         self.extra_path = extra_path
         self.extra_period = 1.0 / max(1.0, extra_fps)
@@ -327,6 +341,8 @@ class ShmSource:
         self._last_error: str | None = None
 
     def close(self) -> None:
+        if self._obj_thread is not None:
+            self._obj_thread.stop()
         if self._direct is not None:
             self._direct.stop()
         try:
@@ -377,12 +393,65 @@ class ShmSource:
         h = snap.header_dict()
         h["blast"] = tuple(snap.blast)
         extras = self._read_extra()
-        objects = extras.objects() if extras is not None else []
+        if self._obj_thread is not None:
+            objects = self._obj_thread.snapshot()
+        else:
+            objects = extras.objects() if extras is not None else []
         age = max(0.0, (time.monotonic_ns() - int(snap.ts_ns)) / 1e6)
         return FrameModel(
             header=h, fighters=[dict(f) for f in snap.fighters],
             objects=objects, extras=extras, age_ms=age,
             reader_fps=float(snap.fps), source="shm")
+
+
+class _ObjectThread(threading.Thread):
+    """Reads weapons and items with their hitboxes (``ssbu_gym.objects``) in the background."""
+
+    def __init__(self, hz: float = 30.0):
+        super().__init__(daemon=True)
+        self.period = 1.0 / max(1.0, hz)
+        self._stop_ev = threading.Event()
+        self._lock = threading.Lock()
+        self._objs: list[BattleObject] = []
+        self.error: str | None = None
+
+    def run(self) -> None:
+        from ssbu_gym import objects as ob
+        reader, pid = None, None
+        tracker = ob.ObjectTracker()
+        while not self._stop_ev.is_set():
+            now_pid = find_game_pid()
+            try:
+                if now_pid is None:
+                    reader = None
+                    with self._lock:
+                        self._objs = []
+                elif reader is None or pid != now_pid:
+                    if reader is not None:
+                        reader.close()
+                    reader, pid = ob.ObjectReader(now_pid), now_pid
+                    tracker.reset()
+                if reader is not None:
+                    frame = int(time.monotonic() * 60)          # ~60 per second, for the velocity
+                    items = tracker.update(reader.read(), frame)
+                    out = [BattleObject(pool=i["pool"], oid=i["pool"] << 28 | i["kind"], x=i["x"], y=i["y"],
+                                        status=i["status"], category=i["pool"], name=i["name"],
+                                        owner=i["owner"], vx=i["vx"], vy=i["vy"], hitboxes=i["hitboxes"])
+                           for i in items]
+                    with self._lock:
+                        self._objs, self.error = out, None
+            except Exception as exc:  # noqa: BLE001
+                reader = None
+                with self._lock:
+                    self._objs, self.error = [], f"{type(exc).__name__}: {exc}"
+            self._stop_ev.wait(self.period)
+
+    def snapshot(self) -> list[BattleObject]:
+        with self._lock:
+            return list(self._objs)
+
+    def stop(self) -> None:
+        self._stop_ev.set()
 
 
 class _DirectExtras(threading.Thread):
@@ -539,8 +608,12 @@ class MockSource:
             "flags": 3,
             "blast": (-240.0, 240.0, 180.0, -140.0),
         }
+        objs = extras.objects()
+        for o in objs:                                     # the mock ball is a fireball of player 1
+            o.name, o.owner, o.vx, o.vy = "mario_fireball", 0, 1.4, -0.2
+            o.hitboxes = [{"damage": 5.0, "size": 2.4, "angle": 361, "kbg": 20, "fkb": 0, "bkb": 35}]
         return FrameModel(header=header, fighters=[f1, f2],
-                          objects=extras.objects(), extras=extras,
+                          objects=objs, extras=extras,
                           age_ms=0.0, reader_fps=self.hz, source="mock")
 
 
@@ -666,8 +739,10 @@ class LiveView:
                  panel_hz: float = 12.0, trails: int = 48,
                  max_objects: int = 32,
                  stats_file: str = DEFAULT_STATS_FILE,
-                 place_adjacent: bool = True, gap: int = 8):
+                 place_adjacent: bool = True, gap: int = 8, show_panel: bool = True,
+                 focus: float = 0.0):
         import tkinter as tk
+        self.focus = float(focus)
         self.tk = tk
         self.root = root
         self.source = source
@@ -712,10 +787,11 @@ class LiveView:
         root.protocol("WM_DELETE_WINDOW", self.quit)
 
         self.canvas = tk.Canvas(root, bg=BG, highlightthickness=0,
-                                width=max(200, width - PANEL_W), height=height)
+                                width=max(200, width - (PANEL_W if show_panel else 0)), height=height)
         self.canvas.pack(side="left", fill="both", expand=True)
         side = tk.Frame(root, bg=PANEL_BG, width=PANEL_W)
-        side.pack(side="right", fill="y")
+        if show_panel:
+            side.pack(side="right", fill="y")
         side.pack_propagate(False)
         self.panel = tk.Text(side, bg=PANEL_BG, fg=FG, insertbackground=FG,
                              font=("TkFixedFont", 9), wrap="none",
@@ -898,7 +974,11 @@ class LiveView:
             left, right, top, bottom = blast_box(self.last.header)
         else:
             left, right, top, bottom = -240.0, 240.0, 180.0, -140.0
-        self.map = WorldMap(left - 10, right + 10, bottom - 10, top + 10, w, h)
+        if self.focus:                                  # zoom on the stage: +-focus wide, same aspect as the canvas
+            hy = self.focus * h / w
+            self.map = WorldMap(-self.focus, self.focus, 15 - hy, 15 + hy, w, h, margin=4.0)
+        else:
+            self.map = WorldMap(left - 10, right + 10, bottom - 10, top + 10, w, h)
         m = self.map
         # blast zone + grid
         x0, y0 = m.px(left, top)
@@ -932,6 +1012,12 @@ class LiveView:
         self._place_stats()
 
     # -- main loop -----------------------------------------------------
+    def _objects_changed(self, model: FrameModel) -> bool:
+        sig = repr([(o.key, round(o.x, 1), round(o.y, 1), len(o.hitboxes)) for o in model.objects])
+        changed = sig != getattr(self, "_obj_sig", None)
+        self._obj_sig = sig
+        return changed
+
     def tick(self) -> None:
         now = time.monotonic()
         if now >= self.stats_next:
@@ -953,6 +1039,11 @@ class LiveView:
                 self.tick_no += 1
                 if self.tick_no % self.panel_every == 0:
                     self.render_panel(model)
+            elif model is not None and self._objects_changed(model):
+                # a paused game (lockstep) writes no new state, but projectiles are read live
+                self.last = model
+                self.render(model)
+                self.render_panel(model)
             elif model is not None:
                 # The reader's last frame stays readable after the reader (or
                 # the game) is gone; read_latest keeps returning it.  Do not
@@ -994,7 +1085,8 @@ class LiveView:
             if i < len(model.objects):
                 self.render_object(i, model.objects[i], m)
             else:
-                for k in (f"obj{i}_dot", f"obj{i}_lbl", f"obj{i}_trail"):
+                for k in (f"obj{i}_dot", f"obj{i}_lbl", f"obj{i}_trail",
+                           f"obj{i}_ring", f"obj{i}_arrow"):
                     if k in self.items:
                         c.itemconfigure(self.items[k], state="hidden")
 
@@ -1116,8 +1208,12 @@ class LiveView:
         r = max(3.0, 5.0 * m.scale)
         dot_key, lbl_key, trail_key = (f"obj{i}_dot", f"obj{i}_lbl",
                                        f"obj{i}_trail")
+        ring_key, arrow_key = f"obj{i}_ring", f"obj{i}_arrow"
+        if o.owner in (0, 1):
+            colour = SLOT[o.owner]                       # the owner's colour, as on its fighter
+        else:
+            colour = "#c792ea" if o.pool == 1 else "#8bd5ca"
         dot = self.items.get(dot_key)
-        colour = "#c792ea" if o.pool == 1 else "#8bd5ca"
         if dot is None:
             dot = c.create_oval(cx - r, cy - r, cx + r, cy + r,
                                 fill=colour, outline="")
@@ -1125,14 +1221,42 @@ class LiveView:
         else:
             c.coords(dot, cx - r, cy - r, cx + r, cy + r)
             c.itemconfigure(dot, fill=colour, state="normal")
+        # live hitboxes: a ring of the hitbox radius (world units) around the object
+        boxes = [h for h in o.hitboxes if h.get("size", 0) > 0]
+        ring = self.items.get(ring_key)
+        if boxes:
+            hr = max(r, max(h["size"] for h in boxes) * m.scale)
+            if ring is None:
+                ring = c.create_oval(cx - hr, cy - hr, cx + hr, cy + hr, outline=colour, width=2,
+                                     dash=(4, 2))
+                self.items[ring_key] = ring
+            else:
+                c.coords(ring, cx - hr, cy - hr, cx + hr, cy + hr)
+                c.itemconfigure(ring, outline=colour, state="normal")
+        elif ring is not None:
+            c.itemconfigure(ring, state="hidden")
+        # velocity: an arrow of ten frames of travel
+        arrow = self.items.get(arrow_key)
+        if abs(o.vx) + abs(o.vy) > 0.05:
+            ex, ey = m.px(o.x + 10 * o.vx, o.y + 10 * o.vy)
+            if arrow is None:
+                arrow = c.create_line(cx, cy, ex, ey, fill=colour, width=1, arrow="last")
+                self.items[arrow_key] = arrow
+            else:
+                c.coords(arrow, cx, cy, ex, ey)
+                c.itemconfigure(arrow, fill=colour, state="normal")
+        elif arrow is not None:
+            c.itemconfigure(arrow, state="hidden")
         lbl = self.items.get(lbl_key)
+        left_side = cx > m.w - 190                       # keep the label inside the canvas
+        lx, anchor = (cx - r - 3, "e") if left_side else (cx + r + 3, "w")
         if lbl is None:
-            lbl = c.create_text(cx + r + 3, cy, anchor="w", text=o.label,
-                                fill=DIM, font=("TkFixedFont", 7))
+            lbl = c.create_text(lx, cy - r - 6, anchor=anchor, text=o.label,
+                                fill=colour if boxes else DIM, font=("TkFixedFont", 8))
             self.items[lbl_key] = lbl
         else:
-            c.coords(lbl, cx + r + 3, cy)
-            c.itemconfigure(lbl, text=o.label, state="normal")
+            c.coords(lbl, lx, cy - r - 6)
+            c.itemconfigure(lbl, text=o.label, anchor=anchor, fill=colour if boxes else DIM, state="normal")
         if self.trails_on:
             tr = self.obj_trails[o.key]
             tr.append((o.x, o.y))
@@ -1183,6 +1307,15 @@ class LiveView:
                             f"objects {len(model.objects)}\n", "dim")
         else:
             t.insert("end", "extra: off / unavailable   objects 0\n", "dim")
+        named = [o for o in model.objects if o.name]
+        if named:
+            t.insert("end", "\nprojectiles (owner, kind, position, velocity, live hitboxes)\n", "head")
+            for o in named[:6]:
+                who = f"P{o.owner + 1}" if o.owner in (0, 1) else "--"
+                t.insert("end", f" {who} {o.name:<22s} ({o.x:6.1f},{o.y:6.1f}) v({o.vx:4.1f},{o.vy:4.1f})\n")
+                for h in o.hitboxes:
+                    t.insert("end", f"      hitbox {h['damage']:g}% r{h['size']:g} angle {h['angle']} "
+                                    f"kb {h['kbg']}/{h['fkb']}/{h['bkb']}\n", "dim")
         t.insert("end", "\n")
 
         head = f"{'field':13s} {'P1':>20s}  {'P2':>20s}\n"
@@ -1334,7 +1467,8 @@ def dump_model(model: FrameModel, as_json: bool) -> None:
               f"badge={state_badge(f)}")
     print(f"objects={len(model.objects)}")
     for o in model.objects:
-        print(f"  {o.label} at ({o.x:.1f},{o.y:.1f})")
+        print(f"  {o.label} at ({o.x:.1f},{o.y:.1f})"
+              + (f" owner P{o.owner + 1} v({o.vx:.1f},{o.vy:.1f})" if o.owner in (0, 1) else ""))
     if model.extras is not None:
         print(f"extra seq={model.extras.seq} names={len(model.extras.by_name)}")
 
@@ -1349,6 +1483,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="extra block source (auto = published block, else "
                          "direct sampling; direct shows projectiles even "
                          "without extra_state.py; off hides extras)")
+    ap.add_argument("--objects", choices=("reader", "extra"), default="reader",
+                    help="projectiles from the object reader with hitboxes (default) or from the extra block")
     ap.add_argument("--extra-path", default="/dev/shm/ssbu_extra.bin")
     ap.add_argument("--extra-fps", type=float, default=12.0)
     ap.add_argument("--mock", action="store_true",
@@ -1357,6 +1493,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="print one model and exit (no window)")
     ap.add_argument("--json", action="store_true", help="with --dump-once")
     ap.add_argument("--no-topmost", action="store_true")
+    ap.add_argument("--focus", type=float, default=0.0,
+                    help="zoom the map on the stage: show x from -F to F (e.g. 130) instead of the whole blast box")
+    ap.add_argument("--no-panel", action="store_true",
+                    help="map only (no field table), for a narrow window next to the game")
     ap.add_argument("--width", type=int, default=1440)
     ap.add_argument("--height", type=int, default=860)
     ap.add_argument("--no-place-adjacent", action="store_true",
@@ -1377,7 +1517,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         source = ShmSource(args.shm, extra=args.extra,
                            extra_path=args.extra_path,
-                           extra_fps=args.extra_fps)
+                           extra_fps=args.extra_fps, objects=args.objects)
         source.label = "shm"
     if args.dump_once:
         for _ in range(3):
@@ -1401,7 +1541,7 @@ def main(argv: list[str] | None = None) -> int:
                     max_objects=args.max_objects,
                     stats_file=args.stats_file,
                     place_adjacent=not args.no_place_adjacent,
-                    gap=args.gap)
+                    gap=args.gap, show_panel=not args.no_panel, focus=args.focus)
     try:
         root.mainloop()
     finally:

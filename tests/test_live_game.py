@@ -348,5 +348,46 @@ class PikachuProjectileTest(unittest.TestCase):
             self.assertLessEqual(boxes, {(6.0, 3.0), (5.0, 1.8), (5.0, 3.0), (4.0, 1.8)})
 
 
+@unittest.skipUnless(LIVE, "set SSBU_LIVE=1 to run on the real game")
+class RangedCpuLiveTest(unittest.TestCase):
+    """The sample policy against a CPU that shoots (Samus, then Link): the CPU's projectiles show
+    up as the opponent's, with live hitboxes, and the match runs without errors."""
+
+    def play(self, char, steps=450):
+        ud = os.path.expanduser("~/.local/share/ssbu-recomp/userdata_full")
+        if not os.path.isdir(ud):
+            self.skipTest("needs the unlocked save")
+        pol = submission.load_policy(SAMPLE)
+        seen = []
+        with launch.Game(launch.solo_match(7, "donkey", char), speed=4, userdata=ud) as game:
+            d = game.make_duel((pol, duel.CPU(7)), max_steps=steps + 10)
+            d.reset(seed=3)
+            for _ in range(steps):
+                d.step()
+                st = d._states()[0]
+                state_schema.check_state(st)
+                seen += st["projectiles"]
+            self.assertEqual(d.object_errors, 0)
+            self.assertEqual(st["opponent"]["character"], char)
+        return seen
+
+    def check(self, seen, kinds):
+        self.assertTrue(seen, "the CPU never made a projectile")
+        mine = [p for p in seen if p["owner"] == "self"]
+        self.assertEqual(mine, [], "the policy cannot make projectiles as Donkey Kong")
+        boxes = [p for p in seen if p["owner"] == "opponent" and p["hitboxes"]]
+        self.assertTrue(boxes, "no live hitbox on any of the CPU's projectiles")
+        for p in boxes:
+            for h in p["hitboxes"]:
+                self.assertTrue(0 < h["damage"] <= 60 and 0 < h["size"] <= 20, h)
+        self.assertTrue({p["kind"] for p in seen} & kinds, {p["kind"] for p in seen})
+
+    def test_samus(self):
+        self.check(self.play("samus"), {37, 42, 43, 45})
+
+    def test_link(self):
+        self.check(self.play("link"), {29, 30, 31, 120})
+
+
 if __name__ == "__main__":
     unittest.main()
