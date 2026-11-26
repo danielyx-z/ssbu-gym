@@ -231,7 +231,8 @@ class Duel:
     def __init__(self, env: Any, players: tuple, pads: Any = None,
                  clock: Callable[[], float] = time.perf_counter,
                  decision_timeout: float | None = None, objects: Any = None,
-                 characters: tuple | None = None, stage: str | None = None):
+                 characters: tuple | None = None, stage: str | None = None,
+                 diagnose: Callable[[], str] | None = None):
         if len(players) != 2:
             raise ValueError("players must be (player0, player1)")
         self.players = tuple(check_opponent(p) for p in players)
@@ -257,6 +258,7 @@ class Duel:
         self._objs: list[dict] = []
         self.object_errors = 0
         self.reset_retries = 0
+        self.diagnose = diagnose           # () -> text about the game, added to a failed reset
         self.late_decisions = [0, 0]
         self._neutral = gym_action.neutral_action()
 
@@ -326,9 +328,10 @@ class Duel:
         for retry in range(self.RESET_RETRIES + 1):
             try:
                 return self.env.reset(seed=seed, options=options)
-            except ResetError:
+            except ResetError as exc:
                 if retry == self.RESET_RETRIES:
-                    raise
+                    extra = self.diagnose() if self.diagnose else ""
+                    raise ResetError(f"{exc}{extra}") from exc
                 self.reset_retries += 1
                 time.sleep(1.0 + retry)
         raise AssertionError("unreachable")

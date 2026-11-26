@@ -141,6 +141,23 @@ def fight_is_on(reader: RawSnapshotReader, fighters: int = 2) -> bool:
 SELECT_MARKER = "debug match: select screen: panel 7 forced"
 
 
+READY_GO_MARKER = "debug match: fight 0 on"
+
+
+def _wait_log(path: str, marker: str, timeout: float) -> bool:
+    """True once ``marker`` is in the log file (checked every 0.1 s)."""
+    t0 = time.monotonic()
+    while True:
+        try:
+            if marker in open(path, errors="ignore").read():
+                return True
+        except OSError:
+            pass
+        if time.monotonic() - t0 >= timeout:
+            return False
+        time.sleep(0.1)
+
+
 def _select_steps(humans: int) -> list:
     """(player, keys, hold, wait) at the character select.
 
@@ -182,7 +199,13 @@ def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0
     phase_b_passes = 0
     while time.monotonic() - t0 < timeout:
         if fight_is_on(reader):
-            log(f"menu walk: fight is on after {time.monotonic() - t0:.0f}s")
+            t_on = time.monotonic()
+            # the snapshot says "fight" while the intro still runs; the runtime only accepts a
+            # reset (and the fighters only take input) once the game's ready-go is on, which it
+            # logs as "debug match: fight 0 on"
+            waited = _wait_log(game_log, READY_GO_MARKER, 30.0) if game_log else True
+            log(f"menu walk: fight is on after {t_on - t0:.0f}s, ready-go "
+                f"{'+%.1fs' % (time.monotonic() - t_on) if waited else 'NOT seen'}")
             return True
         if not at_select():
             # one A every 3 s until the character select is up (4 are needed from
@@ -336,13 +359,49 @@ class Game:
                     last = "the state block never appeared"
                     continue
                 if self.walk(menu_timeout):
-                    return self
-                last = "the menu walk did not reach the fight"
+                    bad = self._dead_pads()
+                    if not bad:
+                        return self
+                    last = f"pad {bad} does not move its fighter"
+                    try:
+                        import shutil
+                        shutil.copy(os.path.join(self.log_dir, "game.log"),
+                                    os.path.join(self.log_dir, f"dead_pad_{int(time.time())}.log"))
+                    except OSError:
+                        pass
+                else:
+                    last = "the menu walk did not reach the fight"
             except LaunchError as exc:
                 last = str(exc)
             self.log(f"attempt {n} failed: {last}")
         self.stop()
         raise LaunchError(f"could not start a fight after {attempts} attempts: {last}")
+
+    def _dead_pads(self) -> str:
+        """Push each human pad towards the stage centre for a moment: '' if every fighter moved, else
+        the pad number that did not move its fighter.  A launch where a pad does not reach
+        its fighter (seen about once in thirty launches) is restarted instead of played."""
+        humans = 1 if "p2=cpu" in self.match else 2
+        for pad in range(humans):
+            moved = 0.0
+            for _ in range(4):                      # a fighter just out of the intro may not take input yet
+                try:
+                    x0 = float(self.reader.read_latest(timeout=1.0).fighters[pad]["x"])
+                    self.pads.set(pad, stick=(-1.0 if x0 > 0 else 1.0, 0.0))   # towards the centre
+                    self.pads.write()
+                    time.sleep(0.3)
+                    x1 = float(self.reader.read_latest(timeout=1.0).fighters[pad]["x"])
+                finally:
+                    self.pads.neutral(pad, connected=True)
+                    self.pads.write()
+                moved = abs(x1 - x0)
+                if moved > 1.0:
+                    break
+                time.sleep(1.0)
+            if moved <= 1.0:
+                return str(pad + 1)
+            time.sleep(0.7)                         # let it stop before the next check
+        return ""
 
     def _log_text(self) -> str:
         try:
@@ -415,7 +474,21 @@ class Game:
         return duel.Duel(env, players, pads=self.pads,
                          decision_timeout=decision_timeout, objects=reader,
                          characters=tuple(n.group(1) if n else None for n in names),
+                         diagnose=self.diagnose,
                          stage=stage.group(1) if stage else None)
+
+    def diagnose(self) -> str:
+        """What the game log says about resets and the fight, and a saved copy of the log."""
+        import shutil
+        path = os.path.join(self.log_dir, "game.log")
+        try:
+            lines = [l for l in open(path, errors="ignore").read().splitlines()
+                     if l.startswith(("debug reset:", "debug match: fight", "debug match: select"))]
+            keep = os.path.join(self.log_dir, f"reset_failure_{int(time.time())}.log")
+            shutil.copy(path, keep)
+            return f" | game {'running' if game_pids() else 'NOT running'}; log copied to {keep}; last: " + " / ".join(l[:90] for l in lines[-5:])
+        except OSError as exc:
+            return f" | no game log: {exc}"
 
     def stop(self) -> None:
         stop_game()

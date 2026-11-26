@@ -202,3 +202,16 @@ return none (values outside damage 0 to 200, size 0 to 100, angle -1 to 361 are 
 Caveats: velocity comes from consecutive decisions, so when a slot is reused by a new projectile within 40 units
 the first reading can show a false speed (a Pikachu jolt read 13 per frame once); trust `age >= 2` values.
 `examples/probe_objects.py <character>` lists the kinds a character makes and how they move.
+
+## Launch and reset safety nets
+
+Two intermittent failures were seen on the real game (about one launch or reset in thirty, not reproduced on
+demand; the cause is not found): a reset the runtime reports as an error, and a launch where a pad does not move
+its fighter. They are handled, not explained:
+
+* `Game.start` checks every human pad after the fight starts (pushes it towards the centre, watches the fighter
+  move) and restarts the game if one does not respond (an `attempt N failed: pad 2 does not move its fighter`
+  line, a copy of the log in `~/.cache/ssbu_gym/dead_pad_<time>.log`).
+* `Duel.reset` retries a refused reset (4 retries, 1 to 4 s apart, counted in `duel.reset_retries`). If it still
+  fails, the error carries the last `debug reset:` lines of the game log and a copy of the log
+  (`~/.cache/ssbu_gym/reset_failure_<time>.log`).
