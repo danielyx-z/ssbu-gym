@@ -26,6 +26,7 @@ pythonpath = ["src"]
 
 [project.scripts]
 ssbu-gym-view = "ssbu_gym.scripts.live_view:main"
+ssbu-view = "ssbu_gym.scripts.view:main"
 ssbu-gym-wait-live = "ssbu_gym.scripts.wait_live:main"
 ssbu-gym-verify = "ssbu_gym.scripts.verify_live_state:main"
 ssbu-gym-probe = "ssbu_gym.memory.probe:main"

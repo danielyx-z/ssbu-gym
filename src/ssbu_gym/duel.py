@@ -232,7 +232,7 @@ class Duel:
                  clock: Callable[[], float] = time.perf_counter,
                  decision_timeout: float | None = None, objects: Any = None,
                  characters: tuple | None = None, stage: str | None = None,
-                 diagnose: Callable[[], str] | None = None):
+                 diagnose: Callable[[], str] | None = None, status_path: str | None = None):
         if len(players) != 2:
             raise ValueError("players must be (player0, player1)")
         self.players = tuple(check_opponent(p) for p in players)
@@ -258,6 +258,8 @@ class Duel:
         self._objs: list[dict] = []
         self.object_errors = 0
         self.reset_retries = 0
+        self.status_path = status_path     # a JSON file the live view reads (None: off)
+        self._act_seconds = (0.0, 0.0)
         self.diagnose = diagnose           # () -> text about the game, added to a failed reset
         self.late_decisions = [0, 0]
         self._neutral = gym_action.neutral_action()
@@ -356,11 +358,34 @@ class Duel:
         self._refresh_objects()
         self.keeper.reset(self._snap)
         self.steps_taken = 0
+        self.write_status()
         self.late_decisions = [0, 0]
         for p in self.players:
             if not isinstance(p, CPU):
                 p.reset()
         return self._states(), info
+
+    def write_status(self) -> None:
+        """Publish where the episode is (step, scores, decision times) for ``ssbu_gym.scripts.view``."""
+        if not self.status_path:
+            return
+        import json
+        import os
+        names = ["cpu" if self._cpu(i) else type(self.players[i]).__name__ for i in (0, 1)]
+        doc = {"written": time.time(), "step": self.steps_taken, "max_steps": self.env.max_steps,
+               "frame": int(self._snap.game_frame) if self._snap is not None else 0,
+               "players": names, "characters": list(self.characters),
+               "scores": [s.as_dict() for s in self.keeper.scores],
+               "late": list(self.late_decisions), "act_ms": [round(1000 * v, 3) for v in self._act_seconds],
+               "budget_ms": None if self.decision_timeout is None else 1000 * self.decision_timeout,
+               "reset_retries": self.reset_retries, "object_errors": self.object_errors}
+        tmp = self.status_path + ".tmp"
+        try:
+            with open(tmp, "w") as f:
+                json.dump(doc, f)
+            os.replace(tmp, self.status_path)
+        except OSError:
+            self.status_path = None                       # never let the viewer break the run
 
     def _refresh_objects(self) -> None:
         """Read the projectiles/items for the current frame (a failed read keeps none)."""
@@ -408,6 +433,8 @@ class Duel:
         self.steps_taken += 1
         self._refresh_objects()
         self.keeper.update(self._snap)
+        self._act_seconds = tuple(secs)
+        self.write_status()
         return DuelStep(frame=int(self._snap.game_frame), terminated=bool(term),
                         truncated=bool(trunc), end_reason=info.get("end_reason"),
                         actions=tuple(acts), act_seconds=tuple(secs), info=info)

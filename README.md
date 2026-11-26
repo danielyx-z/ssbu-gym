@@ -101,3 +101,5 @@ The sample submission `examples/dk_bc` is the project's first behavioural clone 
 * `examples/probe_objects.py <character>`: lists the projectile/item kinds a character makes (for mapping new ones).
 
 Other characters and the unlocked save: see "Characters, the unlocked save and projectiles" in `docs/ENVIRONMENT.md`.
+
+Watch a match: `python -m ssbu_gym.scripts.view` (or `ssbu-view`; `--compact` beside the game, `--mock` without one). See "The arena view" in `docs/ENVIRONMENT.md`.

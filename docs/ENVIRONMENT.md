@@ -229,3 +229,30 @@ While the game is paused (lockstep) the view keeps refreshing the projectiles.
 Checked against a ranged CPU (Samus and Link at level 7, `tests/test_live_game.py::RangedCpuLiveTest`): the CPU's
 charge shots, missiles, boomerang, arrows and bombs arrive as the opponent's with live hitboxes (a fully charged
 Samus shot 28.0 / r8.0, Link's boomerang 8.0 / r4.0 falling to 3.0 / r3.6, a Link bomb explosion 7.0 / r14.0).
+
+## The arena view (a nicer, debugging-first HUD)
+
+`python -m ssbu_gym.scripts.view` (or `ssbu-view`) is the viewer to use while building a policy. Open it next to
+a running game: it finds the game window and sits beside it; `--compact` makes a narrow 620x720 version that fits
+beside a 1280x720 game window, `--mock` shows an animated fake match without a game.
+
+* **Map:** the stage with its ledges, both fighters as capsules in their colours (blue player 1, orange player 2)
+  with facing, velocity arrows, trails, the distance between them, shield bubbles, hit flashes with the damage dealt,
+  and every projectile with its owner's colour, a ring of its live hitbox radius, its velocity and a
+  `damage/radius` label. It zooms out on its own when something leaves the stage (`F` fixes the zoom, `+`/`-` change it).
+* **Fighter cards:** damage with a bar, state name/id/frame, condition chips (air or ground, hitstun, shield,
+  helpless, ledge, KO, actionable or busy), jumps left, position and velocity, and a controller overlay (both sticks,
+  face buttons, shoulders) of what the pad is sending right now. The quickest way to see whether an action reaches
+  the game.
+* **Episode strip:** step / max steps, the running score, how long the policy took per decision against its budget
+  (turns amber when over half), late decisions, reset retries and object-read errors. A run publishes this through
+  `~/.cache/ssbu_gym/status.json` (`Duel.write_status`, on by default for `Game.make_duel`; `--status` points the view
+  elsewhere). Without a run the strip says so.
+* **Damage graph** of both fighters and an **event log**: hits with the damage taken, KOs, projectile spawns with
+  their hitbox numbers; `V` adds every state change.
+* **Freshness:** LIVE (new frames), LOCKSTEP (the game waits for the policy between decisions, so the frame does not
+  advance and that is healthy), IDLE, STALE or NO GAME.
+
+The older `live_view` (field table, training stats strip) is kept. Fighter names come from the run's status when it is
+there; otherwise only Mario, Donkey Kong and Samus are known by kind id and the rest show as `KIND n`. Action-state
+names are the Donkey Kong-centred table, so character-specific states show as `ST<id>`.

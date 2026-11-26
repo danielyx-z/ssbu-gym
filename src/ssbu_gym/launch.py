@@ -475,6 +475,7 @@ class Game:
                          decision_timeout=decision_timeout, objects=reader,
                          characters=tuple(n.group(1) if n else None for n in names),
                          diagnose=self.diagnose,
+                         status_path=os.path.join(self.log_dir, "status.json"),
                          stage=stage.group(1) if stage else None)
 
     def diagnose(self) -> str:
