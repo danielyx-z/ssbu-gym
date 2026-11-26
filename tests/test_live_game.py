@@ -397,5 +397,84 @@ class RangedCpuLiveTest(unittest.TestCase):
         self.check(self.play("link"), {29, 30, 31, 120})
 
 
+class _Moves:
+    """Runs through B, side-B, down-B, up-B, jab, tilts, smashes and grab, 40 decisions each."""
+    ACTS = [((0, 0), (0, 0), 1), ((1, 0), (0, 0), 1), ((0, -1), (0, 0), 1), ((0, 1), (0, 0), 1),
+            ((0, 0), (0, 0), 0), ((0.6, 0), (0, 0), 0), ((0, 1), (0, 0), 0), ((0, -1), (0, 0), 0),
+            ((0, 0), (1, 0), None), ((0, 0), (0, 1), None), ((0, 0), (0, 0), 4)]
+
+    def __init__(self, offset):
+        self.offset = offset
+
+    def reset(self):
+        self.t = 0
+
+    def act(self, state):
+        t = self.t + self.offset
+        self.t += 1
+        i, phase = divmod(t, 40)
+        stick, cstick, button = self.ACTS[i % len(self.ACTS)]
+        b = np.zeros(12, np.float32)
+        me = state["self"]
+        if abs(me["x"]) > 70 or me["y"] < -15:
+            return {"buttons": b, "stick": [-float(np.sign(me["x"])), 0.0], "cstick": [0, 0]}
+        if phase in (1, 2):
+            if button is not None:
+                b[button] = 1
+            return {"buttons": b, "stick": list(stick), "cstick": list(cstick)}
+        return {"buttons": b, "stick": [0.0, 0.0], "cstick": [0.0, 0.0]}
+
+
+@unittest.skipUnless(LIVE, "set SSBU_LIVE=1 to run on the real game")
+class EverythingLiveTest(unittest.TestCase):
+    """Mario and Link run through their moves; the state shows every attack, projectile and item, with
+    the game's names, owners, hitbox positions, hitlag and animation."""
+
+    def test_mario_vs_link(self):
+        from ssbu_gym import kinds
+        seen = {"proj": {}, "fhb": [[], []], "status": [set(), set()], "motion": [set(), set()], "hitlag": 0}
+        with launch.Game(launch.duel_match("mario", "link"), speed=4) as game:
+            d = game.make_duel((_Moves(0), _Moves(20)), max_steps=40 * len(_Moves.ACTS) + 20)
+            d.reset(seed=1)
+            for _ in range(40 * len(_Moves.ACTS)):
+                d.step()
+                a, b = d._states()
+                for st in (a, b):
+                    state_schema.check_state(st)
+                for k, st in enumerate((a, b)):
+                    me = st["self"]
+                    seen["status"][k].add((me["action_state"], me["status_name"], me["status_group"]))
+                    seen["motion"][k].add(me["motion"])
+                    seen["hitlag"] = max(seen["hitlag"], me["hitlag"])
+                    seen["fhb"][k] += [(h["x"] - me["x"], h["y"] - me["y"], h["damage"]) for h in me["hitboxes"]]
+                for p in a["projectiles"]:
+                    seen["proj"].setdefault(p["name"], set()).add((p["category"], p["owner"], p["owner_source"],
+                                                                   bool(p["hitboxes"])))
+            self.assertEqual(d.object_errors, 0)
+            self.assertEqual((a["self"]["character"], a["opponent"]["character"]), ("mario", "link"))
+        # both fighters' own attacks are there, placed around them, with sane numbers
+        for k in (0, 1):
+            self.assertTrue(seen["fhb"][k], f"no hitbox of player {k + 1}'s own attacks")
+            for dx, dy, dmg in seen["fhb"][k]:
+                self.assertTrue(abs(dx) < 45 and -20 < dy < 45 and 0 < dmg < 40, (k, dx, dy, dmg))
+        self.assertGreater(seen["hitlag"], 0)                              # somebody got hit
+        # the game's names, the same ids for both characters
+        self.assertIn((39, "attack", "attack"), seen["status"][0])         # Mario's jab
+        self.assertIn("attack_11", seen["motion"][0])
+        self.assertIn((478, "special_hi", "special_hi"), seen["status"][1])  # Link's up-B
+        for k, ch in ((0, "mario"), (1, "link")):
+            for st, name, group in seen["status"][k]:
+                self.assertFalse(name.startswith("status_"), (ch, st))
+                self.assertIn(group, kinds.STATUS_GROUPS)
+        # projectiles and items: named, owned by the right player (seen from Mario's side)
+        self.assertIn(("weapon", "self", "game", True), seen["proj"].get("mario_fireball", set()))
+        self.assertTrue(any(o == "opponent" for _c, o, _s, _h in seen["proj"].get("link_bowarrow", set())))
+        self.assertIn(("item", "opponent", "character", True), seen["proj"].get("linkbomb", set()))
+        for name, uses in seen["proj"].items():
+            self.assertFalse(name.startswith(("weapon_", "item_")), name)
+            expect = "self" if name.startswith("mario") else "opponent"
+            self.assertEqual({o for _c, o, _s, _h in uses}, {expect}, name)
+
+
 if __name__ == "__main__":
     unittest.main()

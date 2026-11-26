@@ -4,8 +4,8 @@
 
 Player 1 (the character) runs through B, side-B, down-B, jabs, tilts and smashes against an idle
 player 2.  Prints every projectile/item kind that appeared: its pool, owner, first position,
-how many decisions it lived and its top speed.  Watch the window to see which move made it, then
-add the kind to ``objects.WEAPON_NAMES``.
+how many decisions it lived and its top speed.  Names come from the game's own table
+(``ssbu_gym.kinds``); a ``weapon_<n>`` / ``item_<n>`` means a kind missing from it.
 """
 import sys
 
@@ -53,10 +53,10 @@ with launch.Game(launch.duel_match(char, other), speed=4) as game:
     for step in range(36 * len(ACTS) + 40):
         d.step()
         for p in d._states()[0]["projectiles"]:
-            e = seen.setdefault((p["pool"], p["kind"], p["owner"]),
+            e = seen.setdefault((p["pool"], p["name"], p["owner"]),
                                 {"first": (step, round(p["x"], 1), round(p["y"], 1)), "n": 0, "vmax": 0.0})
             e["n"] += 1
             e["vmax"] = max(e["vmax"], (p["vx"] ** 2 + p["vy"] ** 2) ** 0.5)
-for (pool, kind, owner), e in sorted(seen.items()):
-    print(f"pool {pool} kind {kind:3d} owner {owner:8s} first at step {e['first'][0]} "
+for (pool, name, owner), e in sorted(seen.items()):
+    print(f"pool {pool} {name:28s} owner {owner:8s} first at step {e['first'][0]} "
           f"({e['first'][1]}, {e['first'][2]})  seen {e['n']} decisions  top speed {e['vmax']:.1f}/frame")

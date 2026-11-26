@@ -393,13 +393,21 @@ class ShmSource:
         h = snap.header_dict()
         h["blast"] = tuple(snap.blast)
         extras = self._read_extra()
+        fighters = [dict(f) for f in snap.fighters]
         if self._obj_thread is not None:
+            from ssbu_gym import kinds
+            from ssbu_gym import objects as ob
+            self._obj_thread.fighters = [(float(f["x"]), float(f["y"])) for f in fighters[:2]]
+            self._obj_thread.characters = tuple(kinds.fighter_name(int(f.get("kind", -1))) for f in fighters[:2])
             objects = self._obj_thread.snapshot()
+            fext = self._obj_thread.fighter_extras()
+            for i, f in enumerate(fighters[:2]):
+                f.update(ob.fighter_extra_dict(fext.get(i), None, (float(f["x"]), float(f["y"]))))
         else:
             objects = extras.objects() if extras is not None else []
         age = max(0.0, (time.monotonic_ns() - int(snap.ts_ns)) / 1e6)
         return FrameModel(
-            header=h, fighters=[dict(f) for f in snap.fighters],
+            header=h, fighters=fighters,
             objects=objects, extras=extras, age_ms=age,
             reader_fps=float(snap.fps), source="shm")
 
@@ -413,7 +421,10 @@ class _ObjectThread(threading.Thread):
         self._stop_ev = threading.Event()
         self._lock = threading.Lock()
         self._objs: list[BattleObject] = []
+        self._fext: dict = {}
         self.error: str | None = None
+        self.fighters: list | None = None       # [(x, y), (x, y)], set by the source for item owners
+        self.characters: tuple | None = None
 
     def run(self) -> None:
         from ssbu_gym import objects as ob
@@ -433,18 +444,23 @@ class _ObjectThread(threading.Thread):
                     tracker.reset()
                 if reader is not None:
                     frame = int(time.monotonic() * 60)          # ~60 per second, for the velocity
-                    items = tracker.update(reader.read(), frame)
+                    items = tracker.update(reader.read(), frame, fighters=self.fighters, characters=self.characters)
+                    fext = reader.read_fighters()
                     out = [BattleObject(pool=i["pool"], oid=i["pool"] << 28 | i["kind"], x=i["x"], y=i["y"],
                                         status=i["status"], category=i["pool"], name=i["name"],
                                         owner=i["owner"], vx=i["vx"], vy=i["vy"], hitboxes=i["hitboxes"])
                            for i in items]
                     with self._lock:
-                        self._objs, self.error = out, None
+                        self._objs, self._fext, self.error = out, fext, None
             except Exception as exc:  # noqa: BLE001
                 reader = None
                 with self._lock:
-                    self._objs, self.error = [], f"{type(exc).__name__}: {exc}"
+                    self._objs, self._fext, self.error = [], {}, f"{type(exc).__name__}: {exc}"
             self._stop_ev.wait(self.period)
+
+    def fighter_extras(self) -> dict:
+        with self._lock:
+            return dict(self._fext)
 
     def snapshot(self) -> list[BattleObject]:
         with self._lock:
@@ -534,8 +550,9 @@ class MockSource:
         x2 = 55.0 * math.sin(t * 0.55 + math.pi)
         shield = (math.sin(t * 0.9) > 0.75)
         hitstun = (math.sin(t * 0.8 + 0.7) > 0.88)
-        state1 = 54 if hitstun else (12 if jump1 > 1 else (10 if shield else 0))
-        state2 = 30 if (math.sin(t * 1.3) > 0.7) else (12 if jump2 > 1 else 0)
+        # the game's ids: 71 damage (hitstun), 11 jump, 28 guard (shield), 39 attack (jab), 0 wait
+        state1 = 71 if hitstun else (11 if jump1 > 1 else (28 if shield else 0))
+        state2 = 39 if (math.sin(t * 1.3) > 0.7) else (11 if jump2 > 1 else 0)
         objx = 90.0 * math.cos(t * 0.9)
         objy = 25.0 + 42.0 * abs(math.sin(t * 1.6))
         self.objects_trail[(1, 0x30001)].append((objx, objy))
@@ -551,15 +568,15 @@ class MockSource:
             y=jump1, facing=1.0 if math.cos(t * 0.55) >= 0 else -1.0,
             action_state=state1, action_frame=(t * 60.0) % 90.0,
             on_ground=0 if jump1 > 1 else 1,
-            is_actionable=1 if state1 in (0, 12) else 0,
+            is_actionable=1 if state1 in (0, 11) else 0,
             jumps_left=1 if jump1 > 1 else 2,
             vx=30.0 * math.cos(t * 0.55), vy=50.0 * math.cos(t * 1.7),
             dist_to_blast=150.0 - abs(x1), dx=x2 - x1, dy=jump2 - jump1,
             facing_rel=1, is_cpu=0, is_on_rebirth=0,
             shield=1 if shield else 0, shield_size=0.0,
             is_enable_cancel=0, hitstun=1 if hitstun else 0,
-            buttons=0x8004 if state1 in (12, 54) else 0x8000,
-            stick_x=0.7 if state1 == 12 else 0.0, stick_y=0.0,
+            buttons=0x8004 if state1 in (11, 71) else 0x8000,
+            stick_x=0.7 if state1 == 11 else 0.0, stick_y=0.0,
             trigger=0.0, cstick_x=0.0, cstick_y=0.0,
             raw_flags=0x7FFFFFFF, pad=0)
         f2 = fighter(
@@ -568,16 +585,25 @@ class MockSource:
             facing=1.0 if math.cos(t * 0.55 + math.pi) >= 0 else -1.0,
             action_state=state2, action_frame=(t * 60.0) % 70.0,
             on_ground=0 if jump2 > 1 else 1,
-            is_actionable=1 if state2 in (0, 12) else 0,
+            is_actionable=1 if state2 in (0, 11) else 0,
             jumps_left=1 if jump2 > 1 else 2,
             vx=-30.0 * math.cos(t * 0.55), vy=40.0 * math.cos(t * 1.1 + 1.9),
             dist_to_blast=150.0 - abs(x2), dx=x1 - x2, dy=jump1 - jump2,
             facing_rel=-1, is_cpu=1, is_on_rebirth=0,
             shield=0, shield_size=0.0, is_enable_cancel=0, hitstun=0,
-            buttons=0x8201 if state2 == 30 else 0x8000,
-            stick_x=-0.4 if state2 == 30 else 0.0, stick_y=0.0,
+            buttons=0x8201 if state2 == 39 else 0x8000,
+            stick_x=-0.4 if state2 == 39 else 0.0, stick_y=0.0,
             trigger=0.0, cstick_x=0.0, cstick_y=0.0,
             raw_flags=0x7FFFFFFF, pad=0)
+        for f in (f1, f2):
+            f.update(hitboxes=[], hitlag=0, motion="wait", motion_frame=f["action_frame"], motion_end=-1.0)
+        if state2 == 39:                                  # a jab: three hitboxes in front of DK
+            face = f2["facing"]
+            f2["hitboxes"] = [{"id": k, "x": x2 + face * (6 + 3.5 * k), "y": jump2 + 7.0, "damage": 2.2 + k,
+                               "size": 1.8 + 0.4 * k, "angle": 361, "kbg": 25, "fkb": 0, "bkb": 20} for k in range(3)]
+            f2["motion"], f2["motion_end"] = "attack_11", 70.0
+        if hitstun:
+            f1["hitlag"] = 4
         extras = ExtraView({
             ("g.match.rule_kind", 0): 1,
             ("g.match.stock", 0): 0,

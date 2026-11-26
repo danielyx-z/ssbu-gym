@@ -23,12 +23,22 @@ class StateSchemaTest(unittest.TestCase):
     def test_every_documented_fighter_field_is_in_the_game_schema(self):
         from ssbu_gym.memory import schema
         for name in state_schema.FIGHTER:
-            self.assertTrue(name == "character" or name in schema.FIELD_NAMES, name)
+            added = {"character", "status_name", "status_group", "hitboxes", "hitlag", "motion", "motion_frame",
+                     "motion_end"}
+            self.assertTrue(name in added or name in schema.FIELD_NAMES, name)
 
     def test_describe_lists_everything(self):
         text = state_schema.describe()
-        for k in list(state_schema.STATE) + ["hitboxes", "kbg"]:
+        for k in list(state_schema.STATE) + ["hitboxes", "kbg", "status_group", "owner_source", "category"]:
             self.assertIn(k, text)
+
+
+    def test_a_fighter_hitbox_must_have_its_position(self):
+        st = next(s for s in submission.synthetic_states(8) if s["self"]["hitboxes"])
+        state_schema.check_state(st)
+        bad = dict(st, self=dict(st["self"], hitboxes=[{k: v for k, v in st["self"]["hitboxes"][0].items() if k != "x"}]))
+        with self.assertRaises(state_schema.StateError):
+            state_schema.check_state(bad)
 
 
 if __name__ == "__main__":

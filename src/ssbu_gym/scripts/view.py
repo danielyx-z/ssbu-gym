@@ -35,7 +35,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from ssbu_gym import stages
+from ssbu_gym import kinds, stages
 from ssbu_gym.memory import schema
 from ssbu_gym.scripts import live_view as lv
 
@@ -59,9 +59,6 @@ MONO = "DejaVu Sans Mono"
 KO_STATES = (181, 470)
 NOTABLE = ("ATTACK", "SPECIAL", "GUARD", "DAMAGE", "CLIFF", "LEDGE", "CATCH", "THROW", "ESCAPE", "DEAD", "REBIRTH")
 
-#: kinds the game reports -> names, only where seen (others show as "kind N"); the status file's
-#: character names are preferred
-KIND_NAMES = {0: "mario", 1: "donkey", 3: "samus"}
 
 
 def damage_color(dmg: float) -> str:
@@ -75,10 +72,22 @@ def damage_color(dmg: float) -> str:
     return "#ef4444"
 
 
-def fighter_name(f: dict, status: dict | None, slot: int) -> str:
+def character(f: dict, status: dict | None, slot: int) -> str | None:
+    """Internal name: the run's status if it says, else the game's fighter kind."""
     if status and status.get("characters") and status["characters"][slot]:
-        return str(status["characters"][slot]).upper()
-    return KIND_NAMES.get(int(f.get("kind", -1) or 0), f"KIND {int(f.get('kind', -1) or 0)}").upper()
+        return str(status["characters"][slot])
+    return kinds.fighter_name(int(f.get("kind", -1)))
+
+
+def fighter_name(f: dict, status: dict | None, slot: int) -> str:
+    return (character(f, status, slot) or f"kind {int(f.get('kind', -1))}").upper()
+
+
+def state_label(f: dict, status: dict | None, slot: int) -> str:
+    """``SPECIAL_HI2 (special_hi)``: the game's name of the state and its common group."""
+    st = int(f.get("action_state", 0) or 0)
+    ch = character(f, status, slot)
+    return kinds.status_name(st, ch).upper()
 
 
 def conditions(f: dict) -> list[tuple[str, str]]:
@@ -141,12 +150,13 @@ class Analyzer:
             if prev_d is not None and dmg < prev_d - 0.5:
                 self._say(now, i, f"P{i + 1} damage reset ({prev_d:.0f}% -> {dmg:.0f}%)")
             if prev_st is not None and prev_st != st:
-                label = lv.action_name(st)
+                ch = character(f, status, i)
+                label = kinds.status_name(st, ch).upper()
                 if st in KO_STATES and prev_st not in KO_STATES:
                     self.kos[i] += 1
                     self._say(now, i, f"P{i + 1} {name.title()} is KO'd  (deaths {self.kos[i]})")
                 elif self.verbose or label.startswith(NOTABLE):
-                    self._say(now, i, f"P{i + 1} {lv.action_name(prev_st)} -> {label}")
+                    self._say(now, i, f"P{i + 1} {kinds.status_name(prev_st, ch).upper()} -> {label}")
             self._last[("d", i)], self._last[("st", i)] = dmg, st
             self.damage_hist[i].append(dmg)
             tr = self.trails[i]
@@ -458,6 +468,18 @@ class View:
             self.text(mx, my - 8, f"dx {abs(a['x'] - b['x']):.0f}  dy {b['y'] - a['y']:+.0f}", 7, DIM, "center", mono=True)
         for i, f in enumerate(fighters):
             self.draw_fighter(px, sc, i, f, m)
+        for i, f in enumerate(fighters):                        # the fighters' own live hitboxes
+            for h in f.get("hitboxes") or []:
+                hx, hy = px(h["x"], h["y"])
+                hr = max(2.0, h["size"] * sc)
+                c.create_oval(hx - hr, hy - hr, hx + hr, hy + hr, outline="#ff5d5d", width=2, fill="#ff5d5d",
+                              stipple="gray25")
+                c.create_oval(hx - hr, hy - hr, hx + hr, hy + hr, outline=P_COL[i], width=1)
+            hb = f.get("hitboxes") or []
+            if hb:
+                top = max(hb, key=lambda h: h["y"])
+                tp = px(top["x"], top["y"] + top["size"])
+                self.text(tp[0], tp[1] - 8, f"{max(h['damage'] for h in hb):.1f}%", 8, "#ff8a8a", "center", bold=True)
         for o in m.objects:
             self.draw_object(px, sc, o, r)
         for fl in self.an.flashes:                              # hit flashes
@@ -512,9 +534,10 @@ class View:
         r = max(3.0, 1.2 * sc)
         c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=col, outline="white")
         boxes = [h for h in o.hitboxes if h.get("size", 0) > 0]
-        if boxes:
-            hr = max(r + 1, max(h["size"] for h in boxes) * sc)
-            c.create_oval(cx - hr, cy - hr, cx + hr, cy + hr, outline=col, width=2, dash=(5, 3))
+        for h in boxes:
+            hx, hy = px(h.get("x", o.x), h.get("y", o.y))
+            hr = max(r + 1, h["size"] * sc)
+            c.create_oval(hx - hr, hy - hr, hx + hr, hy + hr, outline=col, width=2, dash=(5, 3))
         if abs(o.vx) + abs(o.vy) > 0.05:
             e = px(o.x + 10 * o.vx, o.y + 10 * o.vy)
             c.create_line(cx, cy, e[0], e[1], fill=col, arrow="last", width=2)
@@ -548,10 +571,19 @@ class View:
         if 0 <= stock < 20:
             self.text(x1 - 12, y0 + 57, f"stock {stock}", 8, DIM, "e", mono=True)
         st = int(f.get("action_state", 0) or 0)
-        self.text(x0 + 14, y0 + 84, lv.action_name(st), 9, FG, bold=True)
-        self.text(x1 - 10, y0 + 84, f"#{st}  f{float(f.get('action_frame', 0)):.0f}", 8, DIM, "e", mono=True)
+        ch = character(f, self.status, i)
+        nm = kinds.status_name(st, ch).upper()
+        self.text(x0 + 14, y0 + 80, nm[:22], 9, FG, bold=True)
+        self.text(x1 - 10, y0 + 80, f"#{st}", 8, DIM, "e", mono=True)
+        grp = kinds.status_group(st, ch)
+        mot, mf, me = f.get("motion", ""), float(f.get("motion_frame", 0) or 0), float(f.get("motion_end", -1) or -1)
+        anim = f"{mot} {mf:.0f}/{me:.0f}" if mot and me > 0 else (mot or f"f{float(f.get('action_frame', 0)):.0f}")
+        lag = int(f.get("hitlag", 0) or 0)
+        self.text(x0 + 14, y0 + 94, f"{grp}  .  {anim}"[:40], 7, DIM, mono=True)
+        if lag:
+            self.text(x1 - 10, y0 + 94, f"hitlag {lag}", 7, WARN, "e", mono=True)
         # chips
-        x, y = x0 + 14, y0 + 104
+        x, y = x0 + 14, y0 + 110
         for label, colour in conditions(f):
             if x + 7 * len(label) + 12 > x1 - 6:
                 x, y = x0 + 14, y + 19

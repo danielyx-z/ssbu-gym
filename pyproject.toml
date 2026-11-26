@@ -18,7 +18,7 @@ dev = ["pytest"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-ssbu_gym = ["memory/*.json", "extra/*.json", "scripts/*.sh"]
+ssbu_gym = ["memory/*.json", "extra/*.json", "scripts/*.sh", "data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -29,7 +29,7 @@ from typing import Any
 
 import numpy as np
 
-from ssbu_gym import duel
+from ssbu_gym import duel, kinds
 from ssbu_gym import objects as objects_mod
 from ssbu_gym import stages
 from ssbu_gym.env import gym_action, gym_env
@@ -139,7 +139,15 @@ def synthetic_states(n: int, seed: int = 0) -> list[dict]:
                 on_ground=int(rng.random() < 0.5)))
         side = i % 2                       # both sides get exercised
         me, other = fs[side], fs[1 - side]
-        me["character"], other["character"] = "donkey", "donkey"
+        for f in (me, other):
+            f["character"] = "donkey"
+            f["status_name"] = kinds.status_name(f["action_state"], "donkey")
+            f["status_group"] = kinds.status_group(f["action_state"], "donkey")
+            f.update(objects_mod.fighter_extra_dict(None, "donkey", (f["x"], f["y"])))
+        if i % 4 == 1:                     # a jab in progress
+            me["hitboxes"] = [{"id": 0, "x": me["x"] + 8.0, "y": me["y"] + 6.0, "damage": 2.2, "size": 1.8,
+                               "angle": 361, "kbg": 25, "fkb": 0, "bkb": 20}]
+            me["motion"], me["motion_frame"], me["motion_end"] = "attack_11", 2.0, 17.0
         out.append({"obs": builder.build([me, other]), "self": me,
                     "opponent": other, "frame": 2 * i, "stage_id": 3,
                     "blast": (-240.0, 240.0, 180.0, -140.0), "side": side,
@@ -149,13 +157,14 @@ def synthetic_states(n: int, seed: int = 0) -> list[dict]:
                     "step": i, "max_steps": 900,
                     "projectiles": objects_mod.relative(
                         [] if i % 3 else [
-                            {"pool": 1, "kind": 21, "name": "mario_fireball", "owner": side,
-                             "x": me["x"] + 10.0, "y": me["y"] + 4.0, "vx": 1.4, "vy": -0.3,
+                            {"pool": 1, "category": "weapon", "kind": 21, "name": "mario_fireball", "owner": side,
+                             "owner_source": "game", "x": me["x"] + 10.0, "y": me["y"] + 4.0, "vx": 1.4, "vy": -0.3,
                              "age": 5, "status": 0,
-                             "hitboxes": [{"damage": 5.0, "size": 2.4, "angle": 361, "kbg": 20, "fkb": 0, "bkb": 35}]},
-                            {"pool": 1, "kind": 21, "name": "mario_fireball", "owner": 1 - side,
-                             "x": other["x"], "y": other["y"], "vx": -1.4, "vy": 0.2,
-                             "age": 2, "status": 0, "hitboxes": []}], side, me)})
+                             "hitboxes": [{"id": 0, "x": me["x"] + 10.0, "y": me["y"] + 4.0, "damage": 5.0,
+                                           "size": 2.4, "angle": 361, "kbg": 20, "fkb": 0, "bkb": 35}]},
+                            {"pool": 4, "category": "item", "kind": 120, "name": "linkbomb", "owner": 1 - side,
+                             "owner_source": "character", "x": other["x"], "y": other["y"] + 20, "vx": -1.4,
+                             "vy": 0.2, "age": 2, "status": 0, "hitboxes": []}], side, me)})
     return out
 
 

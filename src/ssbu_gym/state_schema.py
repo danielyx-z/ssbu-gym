@@ -29,15 +29,32 @@ STATE: dict[str, str] = {
 }
 
 # the 32 fields the game exports for a fighter (``raw_flags`` and ``pad`` are bookkeeping),
-# plus ``character``
+# plus what the env adds: names, the fighter's own hitboxes, hitlag, animation
 FIGHTER: dict[str, str] = {name: desc for name, _dt, desc in schema.FIELDS}
-FIGHTER["character"] = "internal fighter name the match was started with, e.g. 'donkey' (None if unknown)"
+FIGHTER["action_state"] = ("fighter status kind; ids below 480 mean the same for every character "
+                           "(39 jab, 478 up-B, 28 shield, 118 ledge...), 480 and up are the character's own")
+FIGHTER["character"] = "internal fighter name ('donkey', 'cloud', 'robot'...): the match's, else from the game's kind"
+FIGHTER["status_name"] = "the game's name of action_state ('attack', 'special_hi', 'cliff_catch', 'super_lift_wait')"
+FIGHTER["status_group"] = "character-independent group of action_state (kinds.STATUS_GROUPS: 'special_hi', 'shield', 'ledge'...)"
+FIGHTER["hitboxes"] = "the fighter's live attack hitboxes: HITBOX dicts in world coordinates (empty when not attacking)"
+FIGHTER["hitlag"] = "hitlag (freeze) frames left after a hit landed or was taken"
+FIGHTER["motion"] = "animation name ('attack_11', 'special_hi'...) or its Hash40 in hex when uncommon; '' unknown"
+FIGHTER["motion_frame"] = "frame of the animation"
+FIGHTER["motion_end"] = "last frame of the animation (-1 unknown): motion_end - motion_frame is what is left"
+
+#: fighter fields that are not plain numbers
+FIGHTER_NON_NUMERIC = {"character", "status_name", "status_group", "motion", "hitboxes"}
 
 PROJECTILE: dict[str, str] = {
-    "pool": "1 weapon (fireball, charge shot, arrow...), 4 item or thrown object",
-    "kind": "weapon/item kind number, stable per character",
-    "name": "readable name when known (mario_fireball), else kind_<n>",
-    "owner": "'self', 'opponent' or 'none' (items have no owner)",
+    "pool": "1 weapon, 2 enemy, 3 stage object, 4 item",
+    "category": "'weapon' (fireball, charge shot, arrow, held props like ganon_sword), 'item' (Link's bomb, "
+                "Diddy's peanut...), 'enemy' or 'stage'",
+    "kind": "the game's weapon/item kind number",
+    "name": "the game's name for it (mario_fireball, samus_cshot, robot_gyro, linkbomb...); weapon_<n>/item_<n> "
+            "if not in the table",
+    "owner": "'self', 'opponent' or 'none' (stage objects, ordinary items)",
+    "owner_source": "how the owner is known: 'game' (the weapon says so), 'character' (only that fighter makes "
+                    "this kind), 'nearest' (mirror match: the fighter it appeared next to) or 'none'",
     "x": "world x", "y": "world y",
     "dx": "x minus your x", "dy": "y minus your y",
     "vx": "x velocity per game frame (from the last two decisions)",
@@ -48,6 +65,8 @@ PROJECTILE: dict[str, str] = {
 }
 
 HITBOX: dict[str, str] = {
+    "id": "hitbox slot (0..7) in the attack",
+    "x": "world x of the hitbox centre", "y": "world y of the hitbox centre",
     "damage": "base damage of the hitbox (the game applies multipliers)",
     "size": "radius in world units",
     "angle": "knockback angle (361 = the game's 'Sakurai' angle)",
@@ -77,13 +96,15 @@ def check_state(state: dict) -> dict:
     for who in ("self", "opponent"):
         _check_keys(f"state[{who!r}]", state[who], FIGHTER)
         for k, v in state[who].items():
-            if k != "character":
+            if k not in FIGHTER_NON_NUMERIC:
                 _number(f"state[{who!r}][{k!r}]", v)
+        for h in state[who]["hitboxes"]:
+            _check_keys(f"state[{who!r}] hitbox", h, HITBOX)
     for i, p in enumerate(state["projectiles"]):
         _check_keys(f"projectile {i}", p, PROJECTILE)
         for h in p["hitboxes"]:
             _check_keys(f"projectile {i} hitbox", h, HITBOX)
-        if p["owner"] not in ("self", "opponent", "none"):
+        if p["owner"] not in ("self", "opponent", "none") or p["owner_source"] not in ("game", "character", "nearest", "none"):
             raise StateError(f"projectile {i}: owner {p['owner']!r}")
     for k in ("dealt", "taken", "kos", "deaths", "score"):
         if k not in state["score"]:

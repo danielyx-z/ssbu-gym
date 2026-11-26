@@ -69,7 +69,7 @@ If you want randomness, seed it in `reset()` (`np.random.default_rng(seed)`).
 | `stage_id`, `stage`, `blast` | stage id; `stage` = name, `floor_y`, `ledge_x`, `ledge_y`, `spawn_x`, `platforms`, `hazards` (`stages.py`); blast zone `(left, right, top, bottom)` |
 | `side` | 0 or 1: which player you are. Do not rely on it for the map: the stage is symmetric, positions are world `x`, and `dx`/`facing_rel` are already relative. |
 | `frame_skip` | game frames per decision (2) |
-| `projectiles` | weapons and items on the stage, nearest first (max 16): `pool`, `kind`, `name`, `owner` (`self`/`opponent`/`none`), `x`, `y`, `dx`, `dy`, `vx`, `vy`, `age`, `status`, and `hitboxes` (live ones: `damage`, `size`, `angle`, `kbg`, `fkb`, `bkb`). See `docs/ENVIRONMENT.md`. |
+| `projectiles` | weapons, items and stage objects, nearest first (max 32): `pool`, `category` (`weapon`/`item`/`enemy`/`stage`), `kind`, `name` (the game's: `samus_cshot`, `linkbomb`...), `owner` (`self`/`opponent`/`none`), `owner_source`, `x`, `y`, `dx`, `dy`, `vx`, `vy`, `age`, `status`, and `hitboxes` (live ones: `id`, `x`, `y`, `damage`, `size`, `angle`, `kbg`, `fkb`, `bkb`). See `docs/ENVIRONMENT.md`. |
 | `score` | this episode from your side: `dealt`, `taken`, `kos`, `deaths`, `score` |
 | `step`, `max_steps` | decisions taken so far, and the episode length |
 
@@ -84,7 +84,11 @@ Fighter fields (`state["self"]["x"]`):
 | `vx`, `vy` | velocity, derived from position |
 | `facing` | +1 right, -1 left |
 | `damage` | percent shown on the HUD |
-| `action_state` | the game's status id (idle 0, jump squat 10, guard 27/28/29, hitstun 71–75, helpless fall 16, ledge 117–124, up special 478, KO 181/470, ...). Ids ≥ 500 are character-specific. |
+| `action_state` | the game's status id. Below 480 the same for every character (idle 0, jump squat 10, guard 27/28, jab 39, hitstun 71–75, helpless fall 16, ledge 117–125, up special 478, KO 181/470, ...); 480 and up are the character's own. |
+| `status_name`, `status_group` | the game's name of the state for this character, and a character-independent group (`special_hi`, `shield`, `ledge`, `hitstun`, ...; `ssbu_gym.kinds.STATUS_GROUPS`) |
+| `hitboxes` | the fighter's own live attack hitboxes (`id`, `x`, `y` world centre, `damage`, `size`, `angle`, `kbg`, `fkb`, `bkb`); empty when not attacking |
+| `hitlag` | freeze frames left after a hit |
+| `motion`, `motion_frame`, `motion_end` | the animation (`attack_11`...; uncommon ones as a Hash40 in hex), its frame and its last frame |
 | `action_frame` | frames into the current action |
 | `on_ground`, `jumps_left`, `is_actionable` | movement state |
 | `shield`, `hitstun` | derived from the status id |
@@ -94,10 +98,10 @@ Fighter fields (`state["self"]["x"]`):
 | `buttons`, `stick_x`, `stick_y`, `cstick_x`, `cstick_y`, `trigger` | the fighter's current controller input (yours **and** the opponent's) |
 | `stock` | **unreliable**: it often reads -1. Count deaths from `action_state` 181/470 instead. |
 
-Also in each fighter dict: `character`, the internal name the match was started
-with (`state["opponent"]["character"]` is the opponent's). Not in the state: the
-opponent's own attack hitboxes (only projectiles have hitboxes), shield health, and the
-stage geometry beyond what `stage` lists (only the `end` stage is used).
+Also in each fighter dict: `character`, the internal name (`state["opponent"]["character"]`
+is the opponent's). Not in the state: intangibility as a flag (the state name tells a dodge
+or a ledge action), shield health, hurtboxes, and the stage geometry beyond what `stage`
+lists (only the `end` stage is used).
 
 ## 4. The action
 

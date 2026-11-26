@@ -133,10 +133,14 @@ class MockSourceTests(unittest.TestCase):
         self.assertGreaterEqual(len(b.objects), 1)
         self.assertNotEqual(a.fighters[0]["x"], b.fighters[0]["x"])
         for f in b.fighters:
-            self.assertEqual(set(f), set(lv.FIELD_NAMES))
+            # the game's fields plus what the object reader adds (as ShmSource merges it)
+            self.assertEqual(set(f), set(lv.FIELD_NAMES) | {"hitboxes", "hitlag", "motion", "motion_frame", "motion_end"})
             for name in ("x", "y", "damage", "action_frame"):
                 self.assertTrue(math.isfinite(float(f[name])), name)
         self.assertEqual(b.objects[0].key, (1, 0x30001))
+        jabs = [f for _ in range(400) for f in [src.read().fighters[1]] if f["hitboxes"]]
+        self.assertTrue(jabs, "the mock DK never jabs")
+        self.assertEqual(jabs[0]["action_state"], 39)
 
     def test_to_json_is_serialisable(self):
         model = lv.MockSource().read()

@@ -29,6 +29,7 @@ import numpy as np
 from ssbu_gym.env import gym_action, gym_obs
 from ssbu_gym import objects as objects_mod
 from ssbu_gym import stages
+from ssbu_gym import kinds
 from ssbu_gym.memory import status_kinds
 
 # ---------------------------------------------------------------------------
@@ -76,7 +77,8 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
               builder: gym_obs.PolicyObservation | None = None,
               projectiles: list | None = None, characters: tuple | None = None,
               stage: dict | None = None, score: dict | None = None,
-              step: int = 0, max_steps: int | None = None) -> dict:
+              step: int = 0, max_steps: int | None = None,
+              fighter_extra: dict | None = None) -> dict:
     """The state a policy sees when it controls player ``side`` (0 or 1).
 
     ``obs`` is the flat observation with the ego fighter first, so a network
@@ -90,10 +92,19 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
     builder = builder or gym_obs.PolicyObservation(normalize=normalize,
                                                    damage_mode=damage_mode)
     chars = characters or (None, None)
+
+    def fighter(f: dict, slot: int) -> dict:
+        ch = chars[slot] or kinds.fighter_name(int(f.get("kind", -1)))
+        st = int(f.get("action_state", 0))
+        d = dict(f, character=ch, status_name=kinds.status_name(st, ch), status_group=kinds.status_group(st, ch))
+        fx = (fighter_extra or {}).get(slot)
+        d.update(objects_mod.fighter_extra_dict(fx, ch, (float(f["x"]), float(f["y"]))))
+        return d
+
     return {
         "obs": builder.build([me, other]),
-        "self": dict(me, character=chars[side]),
-        "opponent": dict(other, character=chars[1 - side]),
+        "self": fighter(me, side),
+        "opponent": fighter(other, 1 - side),
         "frame": int(snap.game_frame),
         "stage_id": int(snap.stage_id),
         "blast": tuple(snap.blast),
@@ -256,6 +267,7 @@ class Duel:
         self.objects = objects             # an ObjectReader (or anything with read() and close())
         self._tracker = objects_mod.ObjectTracker()
         self._objs: list[dict] = []
+        self._fext: dict = {}
         self.object_errors = 0
         self.reset_retries = 0
         self.status_path = status_path     # a JSON file the live view reads (None: off)
@@ -391,11 +403,21 @@ class Duel:
         """Read the projectiles/items for the current frame (a failed read keeps none)."""
         if self.objects is None:
             return
+        fighters = [(float(f["x"]), float(f["y"])) for f in self._snap.fighters[:2]]
+        chars = tuple(self.characters[i] or kinds.fighter_name(int(self._snap.fighters[i].get("kind", -1)))
+                      for i in (0, 1))
         try:
-            self._objs = self._tracker.update(self.objects.read(), int(self._snap.game_frame))
+            self._objs = self._tracker.update(self.objects.read(), int(self._snap.game_frame),
+                                              fighters=fighters, characters=chars)
         except Exception:                                  # noqa: BLE001
             self.object_errors += 1
             self._objs = []
+        read_f = getattr(self.objects, "read_fighters", None)
+        try:
+            self._fext = read_f() if read_f else {}
+        except Exception:                                  # noqa: BLE001
+            self.object_errors += 1
+            self._fext = {}
 
     def _states(self) -> tuple:
         return tuple(
@@ -404,7 +426,7 @@ class Duel:
                 builder=self._builder, projectiles=self._objs,
                 characters=self.characters, stage=self.stage,
                 score=self.keeper.scores[s].as_dict(), step=self.steps_taken,
-                max_steps=self.env.max_steps)
+                max_steps=self.env.max_steps, fighter_extra=self._fext)
             for s in (0, 1))
 
     def step(self) -> DuelStep:

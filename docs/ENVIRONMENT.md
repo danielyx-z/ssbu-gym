@@ -161,27 +161,53 @@ layout) unlocks the rest. The saved CPU panel and rulesets the menu walk relies 
 **Fighter kind.** `state["self"]["kind"]` is the fighter id (Mario is 0, Donkey Kong 1). A kind of 0 is a real
 fighter; the launcher used to treat it as an empty slot, which hung the menu walk for Mario.
 
-**Projectiles.** `state["projectiles"]` lists the weapons and items on the stage, nearest to you first (at most
-16):
+**Projectiles and items.** `state["projectiles"]` lists every weapon, item and stage object on the stage, nearest
+to you first (at most 32):
 
 ```
-{"pool": 1, "kind": 21, "name": "mario_fireball", "owner": "self"|"opponent"|"none",
+{"pool": 1, "category": "weapon"|"item"|"enemy"|"stage", "kind": 21, "name": "mario_fireball",
+ "owner": "self"|"opponent"|"none", "owner_source": "game"|"character"|"nearest"|"none",
  "x", "y", "dx", "dy" (relative to your fighter), "vx", "vy" (per game frame, from the last decision),
- "age" (frames since first seen), "status"}
+ "age" (frames since first seen), "status", "hitboxes": [...]}
 ```
 
-Read from the game's `BattleObjectManager` pools (`ssbu_gym/objects.py` has the layout). Pool 1 holds weapons
-(fireballs, charge shots, arrows; `owner` is the player that made it), pool 4 items and thrown things such as
-Link's bombs (no owner), pool 2 enemies and pool 3 stage gimmicks (nothing seen in versus). The flat `obs` vector
-is unchanged, so existing policies keep working; use the list. Checked on the real game with Mario's fireball as
-either player: owner, position (relative to the fighters, matched against the rendered frames) and speed
-(about 1.4 per frame, away from the caster). Kinds seen so far for other characters (Samus, Pikachu, Link) have
-stable numbers per character, but only kind 21 (`mario_fireball`) is named; the rest appear as `kind_<n>` until
-someone watches them. Hitboxes are in `hitboxes` (see below).
+Read from the game's `BattleObjectManager` pools (`ssbu_gym/objects.py` has the layout): pool 1 weapons, 2 enemies,
+3 stage objects, 4 items. **Names** are the game's own, for all 614 weapon kinds and 438 item kinds
+(`ssbu_gym.kinds`, a table generated from skyline-smash's `lua_const.rs` by `tools/gen_kinds.py`): `samus_cshot`,
+`link_bowarrow`, `robot_gyro`, `snake_trenchmortar_bullet`, `linkbomb`, `diddypeanuts`... Some weapons are props a
+fighter holds (`ganon_sword`, `link_bow`, `mario_pump`, `fox_blaster`): they show up while the move is out and
+have no hitbox of their own. **Owner:** a weapon names its player in its own slot (`owner_source: "game"`); an item
+does not, so the env gives it to the one player whose character makes that item (`"character"`, e.g. `linkbomb`
+→ Link), or in a mirror match, or for an item no single character makes (`explosionbomb`), to the fighter nearest
+to where it appeared (`"nearest"`; env matches play with items off, so every item comes from a fighter). Stage
+objects have no owner.
 
-**Hitboxes.** Each projectile carries `hitboxes`: the live hitboxes right now, each
-`{"damage", "size", "angle", "kbg", "fkb", "bkb"}` (size is the radius in world units; angle 361 is the
-game's "Sakurai" angle). They come from the object's AttackModule (accessor + 0xA0; module + 0x68 is an array of
+Checked on the real game, 18 characters, every move of each (B, side-B, down-B, up-B, jab, tilts, smashes, grab):
+Mario, Link, Samus, Pikachu, R.O.B., Cloud, Ganondorf, Roy, Fox, Sheik, Mega Man, Snake, Peach, Diddy Kong,
+Toon Link, Villager, Donkey Kong, Falco. Every object had its game name and the right owner, no read errors:
+
+| character | what the env saw |
+|---|---|
+| Mario | mario_fireball, mario_mantle (cape), mario_pump / mario_pump_water |
+| Link | link_bowarrow, link_boomerang, link_bow, linkbomb (item) |
+| Samus | samus_cshot, samus_bomb, samus_supermissile, samus_gbeam (grapple) |
+| Pikachu | pikachu_dengeki (jolt), pikachu_kaminari (thunder), pikachu_cloud |
+| R.O.B. | robot_gyro, robot_gyro_holder |
+| Ganondorf | ganon_sword (a held prop, no hitbox) |
+| Fox / Falco | fox_blaster, fox_blaster_bullet, fox_illusion; falco_* the same |
+| Sheik | sheik_needle, sheik_needlehave, sheik_fusin, explosionbomb (item) |
+| Mega Man | rockman_rockbuster, rockman_chargeshot, rockman_crashbomb, rockman_leafshield, metalblade (item) |
+| Snake | snake_c4, snake_cypher, snake_nikita, snake_rpg7, snake_trenchmortar(_bullet), snakegrenade (item) |
+| Peach / Diddy | peach_kassar, peach_kinopio, peachdaikon (item); diddy_gun, diddypeanuts (item) |
+| Toon Link | toonlink_bowarrow, toonlink_boomerang, toonlink_hookshot(_hand), toonlinkbomb (item) |
+| Villager | murabito_clayrocket, murabito_firework, murabito_bowling_ball, murabito_balloon, murabito_umbrella... |
+
+**Hitboxes.** Each projectile, and each fighter (`state["self"]["hitboxes"]`, `state["opponent"]["hitboxes"]`: the
+fighter's own attacks), carries `hitboxes`: the live hitboxes right now, each
+`{"id", "x", "y", "damage", "size", "angle", "kbg", "fkb", "bkb"}` (`x`, `y` the centre in world coordinates; size is
+the radius in world units; angle 361 is the game's "Sakurai" angle). The centre is the live hitbox object's
+(AttackData + 0x100, + 0x10): Mario's jab reads -30 / -27 / -24 with Mario at -36; Mega Man's leaf shield circles
+him about 13 away; a fireball's centre is the fireball. They come from the object's AttackModule (accessor + 0xA0; module + 0x68 is an array of
 0x130-byte AttackData, damage at +0x20, size +0x24, angle +0x28, kbg +0x2C, fkb +0x30, bkb +0x34; a hitbox is
 live when its pointer at +0x100 is set). An empty list means no hitbox is live (a charging shot, a cape).
 Found by dumping the module while Mario's fireball and jab were active, and checked on the real game:
@@ -253,6 +279,38 @@ beside a 1280x720 game window, `--mock` shows an animated fake match without a g
 * **Freshness:** LIVE (new frames), LOCKSTEP (the game waits for the policy between decisions, so the frame does not
   advance and that is healthy), IDLE, STALE or NO GAME.
 
-The older `live_view` (field table, training stats strip) is kept. Fighter names come from the run's status when it is
-there; otherwise only Mario, Donkey Kong and Samus are known by kind id and the rest show as `KIND n`. Action-state
-names are the Donkey Kong-centred table, so character-specific states show as `ST<id>`.
+The map also draws each fighter's own live hitboxes (red discs ringed in the player's colour, with the strongest
+damage over them), and each card shows the game's state name, its group, the animation with its frame / last frame,
+and hitlag. Fighter and state names come from the game's tables for every character.
+
+The older `live_view` (field table, training stats strip) is kept.
+
+## Fighter states: the same ids for every character
+
+`state["self"]["action_state"]` is the game's status kind. Ids below 480 mean the same thing for every fighter,
+so a policy trained on one character reads another's states unchanged: 0 `wait`, 11 `jump`, 16 `fall_special`
+(helpless), 27/28 `guard_on`/`guard` (shield), 31-33 `escape` (spot dodge, rolls), 39 `attack` (jab), 45-53 the
+smashes, 54 `attack_air`, 55 `catch`, 71-79 `damage*` (hitstun, tumble), 117-125 `cliff_*` (ledge), 181 `dead`,
+476-479 `special_n`/`special_s`/`special_hi`/`special_lw`. Up-B starts as 478 for everyone (checked live for
+Link, Sheik, Peach, Diddy, Toon Link, Villager, Donkey Kong, Falco, Snake, Ganondorf). Ids from 480 up are each
+fighter's own follow-ups (Cloud's 483 `special_hi2`, Ganondorf's 486 `special_hi_cling`, DK's 481
+`super_lift_wait`), different per character. So the state also carries:
+
+* `status_name`: the game's name of the state for this character (`special_hi_rush` for Falco's 482);
+* `status_group`: a character-independent group (`ssbu_gym.kinds.STATUS_GROUPS`): `idle`, `move`, `jump`, `fall`,
+  `helpless`, `landing`, `shield`, `shield_break`, `dodge`, `air_dodge`, `attack`, `smash`, `attack_air`,
+  `special_n`, `special_s`, `special_hi`, `special_lw`, `special`, `final`, `grab`, `throw`, `grabbed`, `hitstun`,
+  `tumble`, `down`, `tech`, `ledge`, `ko`, `taunt`, `other`. Every follow-up state of an up-B is `special_hi`
+  whoever does it; use this when one policy should work across characters.
+* `motion`: the animation (`attack_11`, `attack_s4_s`, `special_hi`...; uncommon ones as their Hash40 in hex),
+  `motion_frame` and `motion_end` (its last frame; `motion_end - motion_frame` is what is left of the move);
+* `hitlag`: freeze frames left after a hit (StopModule);
+* `hitboxes`: the fighter's own live attack hitboxes, as above.
+
+`ssbu_gym.kinds` has the lookups: `status_name(id, character)`, `status_group(id, character)`,
+`weapon_name`, `item_name`, `fighter_name`, `motion_name`, `hash40`. Fighters without a status table of their own
+use the one they are built on (Toon Link → Link, Daisy → Peach, Lucina → Marth...). The old name table in
+`memory/schema.py` came from another numbering and was wrong for nearly every id; it is now the game's table.
+
+Not available yet: intangibility (dodges, ledge) as a flag, shield health, hurtboxes. The state name tells
+dodges and ledge actions apart.

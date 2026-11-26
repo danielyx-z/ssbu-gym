@@ -39,19 +39,25 @@ import math
 import struct
 from dataclasses import dataclass, field
 
+from ssbu_gym import kinds as _kinds
 from ssbu_gym.extra import extra_state as _es
 from ssbu_gym.memory.memapi import ProcessMemory, find_game_pid, guest_image_base
 
 FREE_ID = 0x50000000
-POOL_WEAPON, POOL_ITEM = 1, 4
+POOL_FIGHTER, POOL_WEAPON, POOL_ENEMY, POOL_GIMMICK, POOL_ITEM = 0, 1, 2, 3, 4
 MAX_SLOTS_PER_POOL = 128
+CATEGORY = {POOL_WEAPON: "weapon", POOL_ENEMY: "enemy", POOL_GIMMICK: "stage", POOL_ITEM: "item"}
 
-#: Names of weapon kinds (kind id -> name).  Only kinds whose behaviour was watched on the
-#: real game are named; any other kind is reported as ``kind_<n>`` (the number is stable per
-#: character).  Add to this table with ``examples/probe_objects.py``.
-WEAPON_NAMES: dict[int, str] = {
-    21: "mario_fireball",
-}
+#: Weapon names come from the game's own table (``ssbu_gym.kinds``, 614 kinds): ``mario_fireball``,
+#: ``samus_cshot``, ``link_bowarrow``, ``robot_gyro``.  Some weapons are props a fighter holds
+#: (``ganon_sword``, ``link_bow``) rather than things that fly; they have no hitbox of their own.
+#: This dict overrides the table (kept for compatibility; empty by default).
+WEAPON_NAMES: dict[int, str] = {}
+
+#: StopModule (accessor + 0x90): +0x10 u32 hitlag frames left (``get_hit_stop_real_frame``).
+#: MotionModule (accessor + 0x88): +0x68 Hash40 motion kind, +0x70 f32 frame, +0x7C f32 rate,
+#: end frame as the ``0x49c140`` getter computes it (see extra_state._read_motion).
+ACC_MOTION, ACC_STOP = 0x88, 0x90
 
 
 #: AttackModule layout (found live, see docs/ENVIRONMENT.md): accessor + 0xA0 -> module;
@@ -63,6 +69,10 @@ ACC_ATTACK = 0xA0
 ATTACK_ARRAY = 0x68
 ATTACK_STRIDE = 0x130
 ATTACK_SLOTS = 8
+#: the live hitbox object (AttackData + 0x100): +0x10 f32 x, y, z of the hitbox centre in world
+#: coordinates (checked live: Mario's jab at -30/-27/-24 with Mario at -36; a fireball's centre
+#: equals the fireball's position), +0x40..+0x54 the box it swept since the last frame
+LIVE_CENTER = 0x10
 
 
 @dataclass
@@ -74,6 +84,26 @@ class Hitbox:
     kbg: int
     fkb: int
     bkb: int
+    x: float = float("nan")  # centre in world coordinates (nan when the game has not placed it)
+    y: float = float("nan")
+
+    def as_dict(self, fx: float = 0.0, fy: float = 0.0) -> dict:
+        x = self.x if math.isfinite(self.x) else fx
+        y = self.y if math.isfinite(self.y) else fy
+        return {"id": self.slot, "damage": self.damage, "size": self.size, "angle": self.angle,
+                "kbg": self.kbg, "fkb": self.fkb, "bkb": self.bkb, "x": x, "y": y}
+
+
+@dataclass
+class FighterExtra:
+    """What the fighter block does not carry: live hitboxes, hitlag, animation."""
+    entry: int
+    hitboxes: list = field(default_factory=list)
+    hitlag: int = 0
+    motion: int = 0                 # Hash40 of the animation
+    motion_frame: float = 0.0
+    motion_end: float = -1.0        # last frame of the animation (-1 unknown)
+    motion_rate: float = 1.0
 
 
 @dataclass
@@ -89,7 +119,7 @@ class GameObject:
     hitboxes: list = field(default_factory=list)
 
     @property
-    def category(self) -> int:
+    def id_category(self) -> int:
         return (self.id >> 28) & 0xF
 
     @property
@@ -98,8 +128,15 @@ class GameObject:
 
     @property
     def name(self) -> str:
-        return WEAPON_NAMES.get(self.kind, f"kind_{self.kind}") if self.pool == POOL_WEAPON \
-            else f"item_{self.kind}"
+        if self.pool == POOL_WEAPON:
+            return WEAPON_NAMES.get(self.kind) or _kinds.weapon_name(self.kind)
+        if self.pool == POOL_ITEM:
+            return _kinds.item_name(self.kind)
+        return f"{CATEGORY.get(self.pool, 'pool%d' % self.pool)}_{self.kind}"
+
+    @property
+    def category(self) -> str:
+        return CATEGORY.get(self.pool, f"pool{self.pool}")
 
 
 class ObjectReader:
@@ -162,6 +199,51 @@ class ObjectReader:
                     status_flag=int(flag), hitboxes=hitboxes))
         return out
 
+    def read_fighters(self) -> dict[int, FighterExtra]:
+        """Per fighter entry (0 = player 1): live hitboxes, hitlag frames and animation."""
+        m = self.mem
+        out: dict[int, FighterExtra] = {}
+        bom = m.u64(self._bom_global)
+        pool = m.u64(bom) if bom else 0
+        if not pool:
+            return out
+        count, arr = m.u32(pool + 0x18), m.u64(pool + 8)
+        if not count or not arr or count > 0x1000:
+            return out
+        for j in range(min(count, 8)):
+            head = m.read(arr + _es.BOM_POOL_STRIDES[0] * j, 0x40)
+            if not head or len(head) < 0x40:
+                continue
+            oid = struct.unpack_from("<I", head, 8)[0]
+            entry = struct.unpack_from("<q", head, 0x10)[0]
+            acc = struct.unpack_from("<Q", head, 0x20)[0]
+            if oid == FREE_ID or head[0x3A] <= 3 or not 0 <= entry < 8 or not acc or not m.is_mapped(acc, 0x160):
+                continue
+            fx = FighterExtra(entry=int(entry))
+            try:
+                fx.hitboxes = self._hitboxes(acc)
+            except Exception:                                  # noqa: BLE001
+                self.errors += 1
+            stop = m.u64(acc + ACC_STOP)
+            if stop:
+                v = m.u32(stop + 0x10)
+                fx.hitlag = int(v) if v is not None and v < 1000 else 0
+            mot = m.u64(acc + ACC_MOTION)
+            if mot:
+                fx.motion = int(m.u64(mot + 0x68) or 0)
+                fr, rate = m.f32(mot + 0x70), m.f32(mot + 0x7C)
+                fx.motion_frame = float(fr) if fr is not None and math.isfinite(fr) else 0.0
+                fx.motion_rate = float(rate) if rate is not None and math.isfinite(rate) else 1.0
+                end = None
+                if m.u8(mot + 0x239):
+                    if m.u64(mot + 0x10):
+                        end = m.f32(mot + 0x8C)
+                elif m.u8(mot + 0x250) or m.u8(mot + 0x252):
+                    end = m.f32(mot + 0x228)
+                if end is not None and math.isfinite(end) and 0 <= end < 10000:
+                    fx.motion_end = float(int(end))
+            out.setdefault(fx.entry, fx)
+        return out
 
     def _hitboxes(self, acc: int) -> list[Hitbox]:
         """The live hitboxes of the battle object whose accessor is ``acc``."""
@@ -176,7 +258,8 @@ class ObjectReader:
         out = []
         for i in range(ATTACK_SLOTS):
             e = i * ATTACK_STRIDE
-            if not struct.unpack_from("<Q", raw, e + 0x100)[0]:
+            live = struct.unpack_from("<Q", raw, e + 0x100)[0]
+            if not live:
                 continue
             dmg, size = struct.unpack_from("<ff", raw, e + 0x20)
             ang, kbg, fkb, bkb = struct.unpack_from("<4i", raw, e + 0x28)
@@ -184,7 +267,13 @@ class ObjectReader:
             if not (math.isfinite(dmg) and math.isfinite(size) and 0.0 <= dmg <= 200.0
                     and 0.0 <= size <= 100.0 and -1 <= ang <= 361) or (dmg == 0.0 and size == 0.0):
                 continue
-            out.append(Hitbox(i, float(dmg), float(size), ang, kbg, fkb, bkb))
+            hx = hy = float("nan")
+            c = m.read(live + LIVE_CENTER, 8) if m.is_mapped(live, 0x20) else None
+            if c and len(c) == 8:
+                cx, cy = struct.unpack("<2f", c)
+                if math.isfinite(cx) and math.isfinite(cy) and abs(cx) < 1000 and abs(cy) < 1000:
+                    hx, hy = float(cx), float(cy)
+            out.append(Hitbox(i, float(dmg), float(size), ang, kbg, fkb, bkb, hx, hy))
         return out
 
 
@@ -196,11 +285,46 @@ class _Track:
     born: int
     vx: float = 0.0
     vy: float = 0.0
+    owner: int = -1
+    owner_source: str = "none"
+
+
+def infer_owner(o: GameObject, fighters: list | None, characters: tuple | None) -> tuple[int, str]:
+    """(entry, how) of the fighter an object belongs to.
+
+    * weapon with a player entry in its slot: that entry (``"game"``);
+    * a fighter-made item (``linkbomb``) or a weapon without a usable entry: the one player whose
+      character makes that kind (``"character"``); in a mirror match the fighter nearest to where it
+      appeared (``"nearest"``);
+    * an item no single character makes (``explosionbomb``): the env plays with items off, so it
+      came from a fighter's move: the fighter nearest to where it appeared (``"nearest"``);
+    * stage objects and enemies: -1 (``"none"``).
+    """
+    if o.pool == POOL_WEAPON and o.owner in (0, 1):
+        return o.owner, "game"
+    if o.pool == POOL_WEAPON:
+        makers = [c for c in [_kinds.weapon_character(o.kind)] if c]
+    elif o.pool == POOL_ITEM:
+        makers = _kinds.item_characters(o.kind)
+    else:
+        makers = []
+    if not makers:
+        if o.pool == POOL_ITEM and fighters and len(fighters) >= 2:
+            d = [math.hypot(o.x - f[0], o.y - f[1]) for f in fighters[:2]]
+            return (0 if d[0] <= d[1] else 1), "nearest"
+        return -1, "none"
+    sides = [s for s in (0, 1) if characters and characters[s] in makers]
+    if len(sides) == 1:
+        return sides[0], "character"
+    if fighters and len(fighters) >= 2 and (len(sides) == 2 or not characters or not any(characters)):
+        d = [math.hypot(o.x - f[0], o.y - f[1]) for f in fighters[:2]]
+        return (0 if d[0] <= d[1] else 1), "nearest"
+    return -1, "none"
 
 
 @dataclass
 class ObjectTracker:
-    """Adds velocity and age to objects between decisions."""
+    """Adds velocity, age and (for items) an owner to objects between decisions."""
 
     max_jump: float = 40.0                 # a bigger move between decisions is a new object
     tracks: dict = field(default_factory=dict)
@@ -208,35 +332,49 @@ class ObjectTracker:
     def reset(self) -> None:
         self.tracks.clear()
 
-    def update(self, objs: list[GameObject], frame: int) -> list[dict]:
+    def update(self, objs: list[GameObject], frame: int, fighters: list | None = None,
+               characters: tuple | None = None) -> list[dict]:
+        """``fighters``: [(x, y), (x, y)] of players 1 and 2; ``characters``: their internal names."""
         out, seen = [], {}
         for o in objs:
             t = self.tracks.get(o.key)
             if t is not None and frame > t.frame and math.hypot(o.x - t.x, o.y - t.y) <= self.max_jump:
                 dt = frame - t.frame
-                t = _Track(o.x, o.y, frame, t.born, (o.x - t.x) / dt, (o.y - t.y) / dt)
+                t = _Track(o.x, o.y, frame, t.born, (o.x - t.x) / dt, (o.y - t.y) / dt, t.owner, t.owner_source)
             elif t is not None and frame == t.frame:
                 pass                                           # the same frame read twice
             else:
-                t = _Track(o.x, o.y, frame, frame)
+                owner, how = infer_owner(o, fighters, characters)   # decided once, where it appeared
+                t = _Track(o.x, o.y, frame, frame, owner=owner, owner_source=how)
+            if o.pool == POOL_WEAPON and o.owner in (0, 1):
+                t.owner, t.owner_source = o.owner, "game"
             seen[o.key] = t
-            out.append({"pool": o.pool, "kind": o.kind, "name": o.name, "owner": o.owner,
+            out.append({"pool": o.pool, "category": o.category, "kind": o.kind, "name": o.name,
+                        "owner": t.owner, "owner_source": t.owner_source,
                         "x": o.x, "y": o.y, "vx": t.vx, "vy": t.vy,
                         "age": frame - t.born, "status": o.status_kind,
-                        "hitboxes": [{"damage": h.damage, "size": h.size, "angle": h.angle,
-                                      "kbg": h.kbg, "fkb": h.fkb, "bkb": h.bkb} for h in o.hitboxes]})
+                        "hitboxes": [h.as_dict(o.x, o.y) for h in o.hitboxes]})
         self.tracks = seen
         return out
 
 
-def relative(items: list[dict], side: int, me: dict, limit: int = 16) -> list[dict]:
+def fighter_extra_dict(fx: FighterExtra | None, character: str | None, fx_pos: tuple) -> dict:
+    """The per-fighter fields that come from the object reader (empty defaults without one)."""
+    if fx is None:
+        return {"hitboxes": [], "hitlag": 0, "motion": "", "motion_frame": 0.0, "motion_end": -1.0}
+    return {"hitboxes": [h.as_dict(*fx_pos) for h in fx.hitboxes], "hitlag": int(fx.hitlag),
+            "motion": _kinds.motion_name(fx.motion) if fx.motion else "", "motion_frame": float(fx.motion_frame),
+            "motion_end": float(fx.motion_end)}
+
+
+def relative(items: list[dict], side: int, me: dict, limit: int = 32) -> list[dict]:
     """The list a policy sees: ``owner`` becomes ``"self"`` / ``"opponent"`` / ``"none"``,
     nearest to the policy's fighter first, at most ``limit`` entries."""
     res = []
     for it in items:
         d = dict(it)
         o = d["owner"]
-        d["owner"] = "none" if o < 0 else ("self" if o == side else "opponent")
+        d["owner"] = "none" if o not in (0, 1) else ("self" if o == side else "opponent")
         d["dx"] = d["x"] - me["x"]
         d["dy"] = d["y"] - me["y"]
         res.append(d)
