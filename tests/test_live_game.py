@@ -353,7 +353,9 @@ class RangedCpuLiveTest(unittest.TestCase):
     """The sample policy against a CPU that shoots (Samus, then Link): the CPU's projectiles show
     up as the opponent's, with live hitboxes, and the match runs without errors."""
 
-    def play(self, char, steps=450):
+    def play(self, char, steps=1500):
+        """Play until the CPU has had a live-hitbox projectile out for a while (or ``steps``): a CPU
+        sometimes only charges or walks for the first ~15 s, so a fixed short window is flaky."""
         ud = os.path.expanduser("~/.local/share/ssbu-recomp/userdata_full")
         if not os.path.isdir(ud):
             self.skipTest("needs the unlocked save")
@@ -362,11 +364,16 @@ class RangedCpuLiveTest(unittest.TestCase):
         with launch.Game(launch.solo_match(7, "donkey", char), speed=4, userdata=ud) as game:
             d = game.make_duel((pol, duel.CPU(7)), max_steps=steps + 10)
             d.reset(seed=3)
+            hit_steps = 0
             for _ in range(steps):
                 d.step()
                 st = d._states()[0]
                 state_schema.check_state(st)
                 seen += st["projectiles"]
+                if any(p["owner"] == "opponent" and p["hitboxes"] for p in st["projectiles"]):
+                    hit_steps += 1
+                if hit_steps >= 30:
+                    break
             self.assertEqual(d.object_errors, 0)
             self.assertEqual(st["opponent"]["character"], char)
         return seen
@@ -376,7 +383,8 @@ class RangedCpuLiveTest(unittest.TestCase):
         mine = [p for p in seen if p["owner"] == "self"]
         self.assertEqual(mine, [], "the policy cannot make projectiles as Donkey Kong")
         boxes = [p for p in seen if p["owner"] == "opponent" and p["hitboxes"]]
-        self.assertTrue(boxes, "no live hitbox on any of the CPU's projectiles")
+        summary = sorted({(p["kind"], p["owner"], bool(p["hitboxes"])) for p in seen})
+        self.assertTrue(boxes, f"no live hitbox on any of the CPU's projectiles; seen (kind, owner, hitbox): {summary}")
         for p in boxes:
             for h in p["hitboxes"]:
                 self.assertTrue(0 < h["damage"] <= 60 and 0 < h["size"] <= 20, h)
