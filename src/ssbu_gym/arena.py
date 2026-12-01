@@ -1,5 +1,9 @@
 """Command line: check a submission, check the machine, play matches.
 
+    ssbu-arena init NAME [--template bc|rushdown|net]  start a submission folder that already runs
+    ssbu-arena check SUBMISSION                        no game needed; explains what to fix
+    ssbu-arena pack SUBMISSION                         check, then build the zip to send in
+    ssbu-arena runtime status|apply|build              the RL patches for the ssbu-recomp runtime
     python -m ssbu_gym.arena validate SUBMISSION
     python -m ssbu_gym.arena doctor
     python -m ssbu_gym.arena manifest write|check FILE
@@ -19,9 +23,9 @@ import shutil
 import sys
 import time
 
-from ssbu_gym import duel, launch, manifest, match, sandbox, submission
+from ssbu_gym import duel, launch, manifest, match, participant, runtime, sandbox, submission
 
-EPISODE_STEPS = 900
+EPISODE_STEPS = 900       # decisions per episode (30 s of game time); pinned in the manifest
 
 
 def competitor(spec: str, use_sandbox: bool):
@@ -109,20 +113,64 @@ def doctor() -> int:
     return 1 if bad else 0
 
 
+RESULT_FORMAT = "ssbu-arena-result-v1"
+EXIT_OK, EXIT_BAD_SUBMISSION, EXIT_BAD_SETUP, EXIT_INCOMPLETE = 0, 1, 2, 3
+
+
+def _fingerprint(spec: str) -> dict:
+    """Name, version and a content hash of a competitor, so a result names exactly what played."""
+    if spec.lower().startswith("cpu:"):
+        return {"spec": spec, "kind": "cpu"}
+    import hashlib
+    h = hashlib.sha256()
+    path = spec
+    if os.path.isdir(path):
+        for root, dirs, files in os.walk(path):
+            dirs.sort()
+            for f in sorted(files):
+                fp = os.path.join(root, f)
+                h.update(os.path.relpath(fp, path).encode())
+                try:
+                    h.update(open(fp, "rb").read())
+                except OSError:
+                    pass
+    else:
+        h.update(open(path, "rb").read())
+    out = {"spec": spec, "kind": "submission", "sha256": h.hexdigest()}
+    try:
+        m = submission.read_manifest(path if os.path.isdir(path) else _unzipped(path))
+        out.update(name=m["name"], version=m["version"], character=m.get("character", "donkey"))
+    except Exception:                                      # noqa: BLE001
+        pass
+    return out
+
+
 def run(args) -> int:
     use_box = not args.no_sandbox
     if use_box:
         ok, why = sandbox.available()
         if not ok:
             print(f"error: {why}; use --no-sandbox only for your own code", file=sys.stderr)
-            return 2
+            return EXIT_BAD_SETUP
     specs = [args.submission, args.opponent]
     for s in specs:
-        if not s.lower().startswith("cpu:"):
-            rep = submission.validate(s, decisions=50)
+        if s.lower().startswith("cpu:"):
+            try:
+                parts = s.split(":")
+                duel.CPU(int(parts[1]))
+                if len(parts) > 3 or (len(parts) == 3 and launch._char(parts[2]) != parts[2]):
+                    raise ValueError
+            except (ValueError, IndexError):
+                print(f"error: {s!r}: use cpu:<level 1-9> or cpu:<level>:<character>", file=sys.stderr)
+                return EXIT_BAD_SETUP
+        else:
+            rep = submission.validate(s, decisions=50, sandbox=use_box)
             print("\n".join(rep.lines()))
             if not rep.ok:
-                return 1
+                return EXIT_BAD_SUBMISSION
+    if all(s.lower().startswith("cpu:") for s in specs):
+        print("error: at least one competitor must be a submission", file=sys.stderr)
+        return EXIT_BAD_SETUP
     (a, a_char), (b, b_char) = (competitor(s, use_box) for s in specs)
     chars = {id(a): a_char, id(b): b_char}
     cpu = [c for c in (a, b) if isinstance(c, duel.CPU)]
@@ -135,34 +183,72 @@ def run(args) -> int:
         half = (args.episodes + 1) // 2
         schedule = [0] * half + [1] * (args.episodes - half)
     t0 = time.time()
+    res = None
+    episodes: list = []
+    infra_errors: list = []
+    fatal = None
     try:
         def make(players):
             game = manager.get(chars[id(players[0])], chars[id(players[1])], cpu[0].level if cpu else None)
             return game.make_duel(players, max_steps=args.steps)
 
         def show(e):
+            episodes.append(e)
+            if e.void:
+                print(f"episode {e.index + 1}: seed {e.seed}  VOID (game/infrastructure failure after "
+                      f"{e.infra_retries} retries): {e.error}")
+                return
             print(f"episode {e.index + 1}: seed {e.seed} A on side {e.a_side + 1}  "
                   f"A {e.a['score']:+.1f} (dealt {e.a['dealt']:.0f} taken {e.a['taken']:.0f} "
                   f"KO {e.a['kos']} died {e.a['deaths']})  B {e.b['score']:+.1f}  "
-                  f"{e.steps} steps, {e.end_reason}" + (f"  ERROR {e.error}" if e.error else ""))
+                  f"{e.steps} steps, {e.end_reason}"
+                  + (f"  [replayed {e.infra_retries}x after a game failure]" if e.infra_retries else "")
+                  + (f"  POLICY FAULT ({e.fault.upper()}): {e.error}" if e.fault else "")
+                  + (f"  late {e.late}" if any(e.late) else ""))
+
+        def infra(exc):
+            infra_errors.append(f"{type(exc).__name__}: {exc}")
+            print(f"game problem ({type(exc).__name__}: {str(exc)[:200]}); restarting the game", file=sys.stderr)
+            manager.close()
+
         res = match.play_match(a, b, make, episodes=args.episodes, seed=args.seed,
-                               on_episode=show, schedule=schedule)
+                               on_episode=show, schedule=schedule, on_infra_error=infra)
+    except KeyboardInterrupt:
+        fatal = "interrupted"
+    except Exception as exc:                               # noqa: BLE001
+        fatal = f"{type(exc).__name__}: {exc}"
+        print(f"fatal: {fatal}", file=sys.stderr)
     finally:
         manager.close()
         for c in (a, b):
             if hasattr(c, "close"):
                 c.close()
-    out = {"a": args.submission, "b": args.opponent, "seed": args.seed,
-           "steps_per_episode": args.steps, "seconds": round(time.time() - t0),
-           "summary": res.summary(),
+    res = res or match.MatchResult(episodes=episodes)     # keep what was played if the match aborted
+    summary = res.summary()
+    complete = res.complete and fatal is None and len(res.episodes) == args.episodes
+    out = {"format": RESULT_FORMAT, "a": args.submission, "b": args.opponent,
+           "competitors": {"a": _fingerprint(args.submission), "b": _fingerprint(args.opponent)},
+           "seed": args.seed, "steps_per_episode": args.steps, "episodes_requested": args.episodes,
+           "sandbox": use_box, "fault_penalty": match.FAULT_PENALTY,
+           "score_formula": "dealt - taken + 500 * (kos - deaths); a policy fault costs one more stock (500)",
+           "seconds": round(time.time() - t0), "complete": complete, "fatal": fatal,
+           "infra_errors": infra_errors, "summary": summary,
            "episodes": [e.__dict__ for e in res.episodes]}
-    s = out["summary"]
+    s = summary
     print(f"\nA {s['a']['score']:+.1f}  B {s['b']['score']:+.1f}  winner: {s['winner'] or 'draw'}  "
-          f"({s['episodes']} episodes, {out['seconds']} s)")
+          f"({s['episodes']}/{args.episodes} episodes, {out['seconds']} s)")
+    if s["faults"]["a"] or s["faults"]["b"]:
+        print(f"policy faults: A {s['faults']['a']}, B {s['faults']['b']}")
+    if not complete:
+        print(f"INCOMPLETE: {s['void_episodes']} void episode(s)"
+              + (f", aborted: {fatal}" if fatal else "") + "; this result must not be used for ranking")
     if args.out:
-        json.dump(out, open(args.out, "w"), indent=1, default=str)
+        tmp = args.out + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(out, f, indent=1, default=str)
+        os.replace(tmp, args.out)
         print("wrote", args.out)
-    return 0
+    return EXIT_OK if complete else EXIT_INCOMPLETE
 
 
 def main(argv=None) -> int:
@@ -172,10 +258,27 @@ def main(argv=None) -> int:
     v = sub.add_parser("validate", help="check a submission without a game")
     v.add_argument("submission")
     v.add_argument("--decisions", type=int, default=200)
+    v.add_argument("--no-sandbox", action="store_true", help="run the policy inside this process")
+    i = sub.add_parser("init", help="start a new submission folder that already runs")
+    i.add_argument("name")
+    i.add_argument("--template", choices=participant.TEMPLATES, default="rushdown",
+                   help="rushdown: a hand-written bot to edit; net: a numpy neural network to put your weights in")
+    i.add_argument("--author", default="")
+    c = sub.add_parser("check", help="check a submission without a game, and explain what to fix")
+    c.add_argument("submission")
+    c.add_argument("--no-sandbox", action="store_true", help="run the policy inside this process")
+    p = sub.add_parser("pack", help="check a submission folder and build the zip to send in")
+    p.add_argument("submission")
+    p.add_argument("--out", help="zip path (default NAME-VERSION.zip)")
+    rt = sub.add_parser("runtime", help="the RL patches for the ssbu-recomp runtime: status, apply, build")
+    rt.add_argument("action", choices=["status", "apply", "build"])
+    rt.add_argument("--recomp", help="the ssbu-recomp checkout (default: SSBU_RECOMP_DIR or a sibling ssbu-recomp)")
+    rt.add_argument("--check", action="store_true", help="apply: only try it in a throw-away clone")
     sub.add_parser("doctor", help="check this machine")
     m = sub.add_parser("manifest", help="write or check the tournament manifest")
     m.add_argument("action", choices=["write", "check"])
     m.add_argument("file")
+    m.add_argument("--allow-dirty", action="store_true", help="write even if runtime/ has uncommitted changes")
     r = sub.add_parser("run", help="play a match on the game")
     r.add_argument("submission")
     r.add_argument("--opponent", default="cpu:7", help="cpu:<1-9> or a submission")
@@ -187,14 +290,38 @@ def main(argv=None) -> int:
     r.add_argument("--window", help="game window size, e.g. 1600x900")
     a = ap.parse_args(argv)
     if a.cmd == "validate":
-        rep = submission.validate(a.submission, a.decisions)
+        rep = submission.validate(a.submission, a.decisions, sandbox=not a.no_sandbox)
         print("\n".join(rep.lines()))
         return 0 if rep.ok else 1
+    if a.cmd == "init":
+        try:
+            folder = participant.init(a.name, template=a.template, author=a.author)
+        except (ValueError, FileExistsError, FileNotFoundError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return EXIT_BAD_SETUP
+        print(f"created {folder}/  (submission.json, policy.py, README.md)")
+        print(f"next:  ssbu-arena check {folder}     then edit {folder}/policy.py")
+        return 0
+    if a.cmd == "check":
+        return 0 if participant.check(a.submission, sandbox=False if a.no_sandbox else None) else 1
+    if a.cmd == "pack":
+        return 0 if participant.pack(a.submission, a.out) else 1
+    if a.cmd == "runtime":
+        if a.action == "status":
+            return runtime.print_status(runtime.status(a.recomp))
+        if a.action == "apply":
+            return runtime.apply(a.recomp, check_only=a.check)
+        return runtime.build(a.recomp)
     if a.cmd == "doctor":
         return doctor()
     if a.cmd == "manifest":
         if a.action == "write":
-            json.dump(manifest.build(), open(a.file, "w"), indent=1)
+            built = manifest.build()
+            if built["recomp"]["runtime_dirty"] and not a.allow_dirty:
+                print("error: runtime/ has uncommitted changes, so the manifest would pin nothing "
+                      "reproducible; commit them (or pass --allow-dirty to write it anyway)", file=sys.stderr)
+                return EXIT_BAD_SETUP
+            json.dump(built, open(a.file, "w"), indent=1)
             print("wrote", a.file)
             return 0
         errors, warns = manifest.check(json.load(open(a.file)))

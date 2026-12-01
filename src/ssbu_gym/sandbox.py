@@ -34,6 +34,7 @@ import numpy as np
 DEFAULT_MEMORY_MB = 4096
 DEFAULT_CPU_SECONDS = 3600
 LOAD_TIMEOUT_S = 120.0
+MAX_REPLY_BYTES = 1 << 20          # an action is a few hundred bytes; a bigger reply is an attack
 CALL_TIMEOUT_S = 10.0              # hard limit per call; the soft decision budget is the Duel's
 
 
@@ -81,52 +82,104 @@ class SandboxedPolicy:
             ok, why = available()
             if not ok:
                 raise SandboxError(f"cannot sandbox here: {why}")
-        env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
-               "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
-               "SSBU_SANDBOX": "1" if sandbox else "0",
-               "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+        self._env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
+                     "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
+                     "SSBU_SANDBOX": "1" if sandbox else "0",
+                     "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+        self._memory_mb, self._cpu_seconds = memory_mb, cpu_seconds
+        self.restarts = 0
+        self._spawn()
+
+    def _spawn(self) -> None:
         self.proc = subprocess.Popen(
             [sys.executable, "-I", "-m", "ssbu_gym._worker", self.path],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=env, cwd="/", close_fds=True, text=True, bufsize=1,
-            preexec_fn=_limits(memory_mb, cpu_seconds))
+            env=self._env, cwd="/", close_fds=True, bufsize=0,
+            preexec_fn=_limits(self._memory_mb, self._cpu_seconds))
+        # the policy's own prints (the worker sends them to stderr) must never fill the pipe and block it:
+        # drain them into a small ring buffer, kept for the "process died" message
+        import collections
+        import threading
+        self._err_tail = collections.deque(maxlen=40)
+        self._buf = b""
+
+        def drain(stream, tail):
+            try:
+                for line in stream:
+                    tail.append(line[:300].decode("utf-8", "replace"))
+            except (ValueError, OSError):
+                pass
+        self._err_thread = threading.Thread(target=drain, args=(self.proc.stderr, self._err_tail),
+                                            daemon=True)
+        self._err_thread.start()
         first = self._read(LOAD_TIMEOUT_S)
         if not first.get("ok"):
             self.close()
             raise SandboxError(f"submission failed to load: {first.get('error')}")
         self.landlock_abi = first.get("landlock_abi", 0)
 
+    def restart(self) -> None:
+        """Start a fresh worker (after the old one died or was killed).  The policy loses its memory,
+        which is what ``reset()`` asks of it anyway."""
+        self.kill()
+        for st in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            try:
+                st.close()
+            except Exception:                              # noqa: BLE001
+                pass
+        try:
+            self.proc.wait(2)
+        except Exception:                                  # noqa: BLE001
+            pass
+        self.restarts += 1
+        self._spawn()
+
     # -- protocol -----------------------------------------------------------
     def _read(self, timeout: float) -> dict:
+        """One JSON line from the worker.  Reads the raw pipe in small chunks, so a policy that writes a
+        partial line (the protocol pipe is an open file descriptor in its process), never ends it, or
+        floods it cannot block the host past ``timeout`` or make it buffer more than MAX_REPLY_BYTES."""
         import select
+        fd = self.proc.stdout.fileno()
         deadline = time.monotonic() + timeout
         while True:
+            nl = self._buf.find(b"\n")
+            if nl >= 0:
+                line, self._buf = self._buf[:nl], self._buf[nl + 1:]
+                try:
+                    return json.loads(line)
+                except ValueError:
+                    self.kill()
+                    raise SandboxError("the policy sent a malformed reply") from None
+            if len(self._buf) >= MAX_REPLY_BYTES:
+                self.kill()
+                raise SandboxError(f"the policy's reply is larger than {MAX_REPLY_BYTES >> 10} KB")
             left = deadline - time.monotonic()
             if left <= 0:
                 self.kill()
                 raise SandboxError(f"the policy did not answer within {timeout:.0f} s")
-            r, _, _ = select.select([self.proc.stdout], [], [], min(left, 0.5))
+            r, _, _ = select.select([fd], [], [], min(left, 0.5))
             if r:
-                line = self.proc.stdout.readline()
-                if not line:
+                chunk = os.read(fd, 65536)
+                if not chunk:
                     err = self._stderr()
                     raise SandboxError("the policy process died" + (f": {err}" if err else ""))
-                return json.loads(line)
-            if self.proc.poll() is not None:
+                self._buf += chunk
+            elif self.proc.poll() is not None:
                 raise SandboxError("the policy process died: " + self._stderr())
 
     def _stderr(self) -> str:
         try:
             self.proc.wait(timeout=2)
-            return (self.proc.stderr.read() or "").strip()[-600:]
+            self._err_thread.join(timeout=1)
+            return "".join(self._err_tail).strip()[-600:]
         except Exception:                                  # noqa: BLE001
             return ""
 
     def _call(self, msg: dict) -> dict:
         try:
-            self.proc.stdin.write(json.dumps(msg) + "\n")
-            self.proc.stdin.flush()
-        except (BrokenPipeError, ValueError):
+            self.proc.stdin.write((json.dumps(msg) + "\n").encode())
+        except (BrokenPipeError, ValueError, OSError):
             raise SandboxError("the policy process died: " + self._stderr()) from None
         out = self._read(self.call_timeout)
         if not out.get("ok"):
@@ -135,6 +188,8 @@ class SandboxedPolicy:
 
     # -- the Policy interface -----------------------------------------------
     def reset(self) -> None:
+        if self.proc.poll() is not None:        # it died in the last episode: give the next one a new process
+            self.restart()
         self._call({"cmd": "reset"})
 
     def act(self, state: dict) -> dict:
@@ -148,12 +203,15 @@ class SandboxedPolicy:
                 os.killpg(self.proc.pid, 9)
             except (ProcessLookupError, PermissionError):
                 self.proc.kill()
+            try:
+                self.proc.wait(2)                          # reaped, so poll() says dead right away
+            except Exception:                              # noqa: BLE001
+                pass
 
     def close(self) -> None:
         if self.proc.poll() is None:
             try:
-                self.proc.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
-                self.proc.stdin.flush()
+                self.proc.stdin.write((json.dumps({"cmd": "quit"}) + "\n").encode())
                 self.proc.wait(timeout=2)
             except Exception:                              # noqa: BLE001
                 self.kill()

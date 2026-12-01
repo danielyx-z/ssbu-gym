@@ -77,7 +77,7 @@ class ValidateTest(Tmp):
         for body, text in [
             ("return np.zeros(3)", "cannot decode"),
             ("return {'buttons': np.zeros(12), 'stick': (float('nan'), 0), 'cstick': (0, 0)}", "finite"),
-            ("return {'buttons': np.full(12, np.nan), 'stick': (0, 0), 'cstick': (0, 0)}", "NaN"),
+            ("return {'buttons': np.full(12, np.nan), 'stick': (0, 0), 'cstick': (0, 0)}", "finite"),
             ("raise ValueError('boom')", "boom"),
         ]:
             with self.subTest(body=body):

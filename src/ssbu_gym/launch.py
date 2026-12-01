@@ -231,6 +231,24 @@ def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0
     return fight_is_on(reader)
 
 
+class PadAdapter:
+    """Input adapter for :class:`~ssbu_gym.env.gym_env.SSBUGymEnv`: writes the action to one pad of
+    the pads block (the game's own virtual controller; no uinput needed)."""
+
+    name = "pads"
+
+    def __init__(self, pads: PadsBlock, player: int = 0):
+        self.pads, self.player = pads, int(player)
+
+    def apply(self, action: dict) -> None:
+        from ssbu_gym.duel import canonical_to_pad
+        self.pads.set(self.player, **canonical_to_pad(action))
+        self.pads.write()
+
+    def close(self) -> None:                 # the pads belong to the Game
+        pass
+
+
 class Game:
     """The running game plus its state reader."""
 
@@ -299,8 +317,26 @@ class Game:
         open(path, "w").write(text)
         return path
 
+    def save_target(self) -> str:
+        """The save file the game rewrites every session (``system_data.bin``)."""
+        base = self.userdata or os.path.expanduser("~/.local/share/ssbu-recomp/userdata")
+        return os.environ.get("SSBU_SAVE_TARGET") or os.path.join(base, "save", "save_data", "system_data.bin")
+
+    def _restore_save(self) -> None:
+        """Before each launch put back a known-good ``system_data.bin`` (``SSBU_SAVE_BACKUP``): every game
+        session rewrites it, and a drifted copy makes the menu walk stop on the rule-set picker."""
+        backup = os.environ.get("SSBU_SAVE_BACKUP")
+        if not backup:
+            return
+        import shutil
+        try:
+            shutil.copyfile(backup, self.save_target())
+        except OSError as exc:
+            self.log(f"could not restore the save from {backup}: {exc}")
+
     def _spawn(self) -> None:
         stop_game()
+        self._restore_save()
         self._kill_reader()
         for p in ("/dev/shm/ssbu_state.bin",):
             try:
@@ -345,8 +381,17 @@ class Game:
                 time.sleep(0.25)
         return False
 
-    def start(self, attempts: int = 4, menu_timeout: float = 120.0) -> "Game":
-        """Launch and walk into the fight; restart the game if the walk fails."""
+    def start(self, attempts: int = 4, menu_timeout: float | None = None) -> "Game":
+        """Launch and walk into the fight; restart the game if the walk fails.
+
+        ``menu_timeout`` is the time one menu walk gets before the game is restarted (default 120 s, or
+        ``SSBU_MENU_TIMEOUT`` seconds: a failed walk costs the whole timeout, so a host whose good walks take
+        about 30 s can set 60)."""
+        if menu_timeout is None:
+            try:
+                menu_timeout = float(os.environ.get("SSBU_MENU_TIMEOUT", "120"))
+            except ValueError:
+                raise LaunchError("SSBU_MENU_TIMEOUT must be a number of seconds") from None
         last = "no attempt"
         for n in range(1, attempts + 1):
             self.log(f"launch attempt {n}/{attempts}")
@@ -444,6 +489,23 @@ class Game:
                           humans=1 if (self.backend == "pads" or "p2=cpu" in self.match) else 2, log=self.log,
                           game_log=os.path.join(self.log_dir, "game.log"))
 
+    def make_env(self, *, seed: int = 0, max_steps: int = 900, frame_skip: int = 2, **env_kwargs):
+        """A single-agent Gymnasium env: you are player 1 (Donkey Kong), the CPU is player 2.
+
+        Needs a game started with a CPU opponent (``SOLO_MATCH``).  ``reset(seed=k)`` re-seeds the game's
+        RNG, so the same seed gives the same first observation.  One step is ``frame_skip`` game frames.
+        Close the env before making another one on the same game.
+        """
+        from ssbu_gym.env.gym_env import SSBUGymEnv
+        if "p2=cpu" not in self.match:
+            raise ValueError("make_env needs a game started against the CPU; use make_duel for two policies")
+        env_kwargs.setdefault("reward_mode", "combat")
+        env_kwargs.setdefault("reset_timeout", 30.0)
+        env = SSBUGymEnv(max_steps=max_steps, frame_skip=frame_skip,
+                         input_adapter=PadAdapter(self.pads, 0), **env_kwargs)
+        env.enable_lockstep(seed=seed)
+        return env
+
     def make_duel(self, players: tuple, *, seed: int = 0, max_steps: int = 1800,
                   decision_timeout: float | None = 0.25, frame_skip: int = 2,
                   objects_enabled: bool = os.environ.get("SSBU_GYM_NO_OBJECTS") != "1",
@@ -474,7 +536,7 @@ class Game:
         return duel.Duel(env, players, pads=self.pads,
                          decision_timeout=decision_timeout, objects=reader,
                          characters=tuple(n.group(1) if n else None for n in names),
-                         diagnose=self.diagnose,
+                         diagnose=self.diagnose, late_limit=max(1, int(max_steps) // 10),
                          status_path=os.path.join(self.log_dir, "status.json"),
                          stage=stage.group(1) if stage else None)
 

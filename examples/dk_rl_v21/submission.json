@@ -1,0 +1,13 @@
+{
+  "format": "ssbu-submission-v1",
+  "name": "dk-rl-v21",
+  "version": "1.0.0",
+  "author": "ssbu-rl",
+  "entry": "policy:Policy",
+  "character": "donkey",
+  "requires": [
+    "numpy",
+    "ssbu-gym"
+  ],
+  "description": "Donkey Kong recurrent policy: reinforcement-learned (PPO, reverse-drill recovery training), sampled at temperature 0.5 (+47 damage/episode vs CPU 7 over 100 episodes, 0.02 deaths/episode; at temperature 1 it is +10). Numpy only."
+}

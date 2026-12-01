@@ -142,6 +142,49 @@ class SoloLiveTest(unittest.TestCase):
         snap = d.env.last_snapshot
         self.assertTrue(snap.fight_on)
 
+    def test_our_fighter_starts_every_episode_in_the_same_state(self):
+        # The CPU is not reproducible episode to episode (it keeps its own state across rematches,
+        # see docs/ENVIRONMENT.md), but our own fighter must start identically whatever the seed.
+        firsts = []
+        for seed in (3, 3, 4, 5):
+            d = self.duel(Scripted(), 20)
+            d.reset(seed=seed)
+            f = d._snap.fighters[0]
+            firsts.append((round(float(f["x"]), 2), round(float(f["y"]), 2), int(f["action_state"]),
+                           int(f["on_ground"])))
+            d.close()
+        self.assertEqual(len(set(firsts)), 1, firsts)
+
+    def test_make_env_is_a_gymnasium_env(self):
+        env = self.game.make_env(max_steps=40)
+        self.addCleanup(env.close)
+        obs, info = env.reset(seed=1)
+        self.assertEqual((obs.shape, obs.dtype), ((112,), np.float32))
+        self.assertTrue(env.observation_space.contains(obs))
+        for i in range(40):
+            obs, r, term, trunc, info = env.step(env.action_space.sample())
+            self.assertTrue(env.observation_space.contains(obs))
+            self.assertIsInstance(r, float)
+            self.assertEqual(info["frames_advanced"], 2)
+        self.assertTrue(trunc and info["end_reason"] == "max_steps")
+
+    def test_a_policy_fault_ends_that_episode_and_the_game_carries_on(self):
+        class Bomb(Scripted):
+            def act(self, state):
+                if state["step"] >= 5:
+                    raise RuntimeError("bomb")
+                return super().act(state)
+
+        def make(players):
+            return self.game.make_duel(players, max_steps=40)
+        res = match.play_match(Bomb(stick=(1.0, 0.0)), duel.CPU(7), make, episodes=2, seed=1)
+        self.assertEqual([e.fault for e in res.episodes], ["a", "a"])
+        self.assertTrue(all("bomb" in e.error and e.end_reason == "policy_error" and e.steps == 5
+                            for e in res.episodes))
+        self.assertTrue(res.complete)
+        ok = match.play_match(Scripted(), duel.CPU(7), make, episodes=1, seed=1)     # the game still plays
+        self.assertEqual((ok.episodes[0].error, ok.episodes[0].steps), (None, 40))
+
     def test_a_late_decision_is_neutral(self):
         d = self.duel(Scripted(stick=(1.0, 0.0)))
         d.decision_timeout = 0.0                      # every decision is late

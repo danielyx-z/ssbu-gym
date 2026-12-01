@@ -22,7 +22,7 @@ import ssbu_gym
 from ssbu_gym import launch
 
 FORMAT = "ssbu-manifest-v1"
-SETTINGS = {"frame_skip": 2, "episode_decisions": 900, "solo_match": launch.SOLO_MATCH,
+SETTINGS = {"frame_skip": 2, "episode_decisions": 900,   # = arena.EPISODE_STEPS (tests keep them equal) "solo_match": launch.SOLO_MATCH,
             "duel_match": launch.DUEL_MATCH, "speed": 4,
             "score": "damage_dealt - damage_taken + 500 * (opponent deaths - own deaths)"}
 

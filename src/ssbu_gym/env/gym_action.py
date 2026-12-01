@@ -153,10 +153,12 @@ def pressed_buttons(buttons: Sequence[int]) -> tuple[str, ...]:
 
 def _canonical(buttons, stick, cstick, macro: str | None = None,
                trigger: float = TRIGGER_DEFAULT) -> dict:
-    b = np.asarray(buttons, dtype=BUTTON_DTYPE)
-    if b.shape != (N_BUTTONS,):
-        raise ValueError(f"buttons must have shape ({N_BUTTONS},), got {b.shape}")
-    b = (b != 0).astype(BUTTON_DTYPE)
+    raw = np.asarray(buttons, dtype=np.float64)      # NaN would cast to int8 garbage (pressed!)
+    if raw.shape == (N_BUTTONS,) and not np.all(np.isfinite(raw)):
+        raise ValueError("buttons must be finite")
+    if raw.shape != (N_BUTTONS,):
+        raise ValueError(f"buttons must have shape ({N_BUTTONS},), got {raw.shape}")
+    b = (np.trunc(raw) != 0).astype(BUTTON_DTYPE)      # same as the old int8 cast, without overflow
     return {
         "buttons": b,
         "button_names": pressed_buttons(b),

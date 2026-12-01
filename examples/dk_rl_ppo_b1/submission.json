@@ -1,0 +1,13 @@
+{
+  "format": "ssbu-submission-v1",
+  "name": "dk-rl-ppo-b1",
+  "version": "1.0.0",
+  "author": "ssbu-rl",
+  "entry": "policy:Policy",
+  "character": "donkey",
+  "requires": [
+    "numpy",
+    "ssbu-gym"
+  ],
+  "description": "Donkey Kong recurrent policy: PPO fine-tuned at its deployment temperature (0.5 baked into the head). +75 damage/episode vs CPU 7 over 100 episodes, 0.01 deaths/episode. Numpy only."
+}

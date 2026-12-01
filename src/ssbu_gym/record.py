@@ -1,0 +1,216 @@
+"""Record the game window to an MP4 with ``ffmpeg -f x11grab``.
+
+    rec = Recorder("match.mp4")
+    rec.start()                 # False (and ``rec.reason`` says why) if it cannot; never raises
+    ...                         # play
+    result = rec.stop()         # RecordResult(ok, reason, path, size, encoder)
+
+A recorder problem (no ffmpeg, no display, ffmpeg crashing or ignoring ``q``, a too big file) never
+raises and never blocks for long: the caller plays on and reports ``video: false`` with the reason.
+The window is located with ``xdotool`` (as the live view does); without it a fixed region is grabbed.
+Only the screen is read: the recorder never touches the game or its memory.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import subprocess
+from dataclasses import dataclass
+from typing import Callable
+
+MAX_SECONDS = 190                  # hard stop inside ffmpeg (-t): a 180 s match plus slack
+MAX_BYTES = 100 * 1024 * 1024      # ffmpeg stops writing there (-fs); a bigger file is discarded
+FALLBACK_REGION = (0, 0, 1280, 720)    # (x, y, width, height) when the window cannot be located
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]
+
+
+@dataclass
+class RecordResult:
+    ok: bool
+    reason: str = ""
+    path: str | None = None
+    size: int = 0
+    encoder: str = ""
+
+
+def game_window_region() -> tuple | None:
+    """(x, y, width, height) of the game window (xdotool, uses the process's DISPLAY), or None."""
+    try:
+        from ssbu_gym.scripts.live_view import _game_window_geometry
+        return _game_window_geometry(timeout=2.0)
+    except Exception:                                      # noqa: BLE001
+        return None
+
+
+def pick_encoder(ffmpeg: str, env: dict | None = None, timeout: float = 20.0) -> tuple[str, list]:
+    """``("h264_nvenc", args)`` only if ffmpeg lists it and a one-second test encode works,
+    else ``("libx264", args)``."""
+    try:
+        listed = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True,
+                                timeout=timeout, env=env).stdout
+        if "h264_nvenc" in listed:
+            test = subprocess.run(
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                 "testsrc=duration=1:size=320x240:rate=30", *NVENC, "-pix_fmt", "yuv420p", "-f", "null", "-"],
+                capture_output=True, timeout=timeout, env=env)
+            if test.returncode == 0:
+                return "h264_nvenc", NVENC
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "libx264", X264
+
+
+class Recorder:
+    """One recording of the screen to ``path`` (written as ``path + ".part"``, renamed when whole)."""
+
+    def __init__(self, path: str, *, display: str | None = None, ffmpeg: str = "ffmpeg", fps: int = 30,
+                 region: tuple | None = None, fallback_region: tuple = FALLBACK_REGION,
+                 locate: Callable[[], tuple | None] = game_window_region,
+                 max_seconds: int = MAX_SECONDS, max_bytes: int = MAX_BYTES,
+                 stop_timeout: float = 10.0, start_check: float = 1.0):
+        self.path = path
+        self.display = display or os.environ.get("DISPLAY") or ":0"
+        self.ffmpeg, self.fps = ffmpeg, int(fps)
+        self.region, self.fallback_region, self.locate = region, tuple(fallback_region), locate
+        self.max_seconds, self.max_bytes = int(max_seconds), int(max_bytes)
+        self.stop_timeout, self.start_check = float(stop_timeout), float(start_check)
+        self.reason = ""
+        self.encoder = ""
+        self._proc: subprocess.Popen | None = None
+        self._log_path = path + ".ffmpeg.log"
+        self._log = None
+
+    def _fail(self, why: str) -> bool:
+        self.reason = why
+        return False
+
+    def start(self) -> bool:
+        """Begin recording; False (with ``self.reason``) when it cannot."""
+        if self._proc is not None:
+            return self._fail("already started")
+        if shutil.which(self.ffmpeg) is None:
+            return self._fail("ffmpeg is not installed")
+        env = dict(os.environ, DISPLAY=self.display)
+        try:
+            region = self.region or self.locate() or self.fallback_region
+            x, y, w, h = (int(v) for v in region)
+            w, h = w - w % 2, h - h % 2                         # yuv420p needs even sizes
+            if w < 16 or h < 16:
+                return self._fail(f"the capture region {w}x{h} is too small")
+            self.encoder, enc = pick_encoder(self.ffmpeg, env)
+            os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+            self._log = open(self._log_path, "wb")
+            cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                   "-f", "x11grab", "-framerate", str(self.fps), "-draw_mouse", "0",
+                   "-video_size", f"{w}x{h}", "-i", f"{self.display}+{x},{y}",
+                   "-t", str(self.max_seconds), *enc, "-pix_fmt", "yuv420p",
+                   "-movflags", "+faststart", "-fs", str(self.max_bytes), "-f", "mp4", self.path + ".part"]
+            self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                          stderr=self._log, env=env, start_new_session=True)
+        except (OSError, ValueError, TypeError) as exc:
+            self._close_log()
+            return self._fail(f"could not start ffmpeg: {type(exc).__name__}")
+        try:                                                   # a bad display makes ffmpeg exit at once
+            self._proc.wait(timeout=self.start_check)
+        except subprocess.TimeoutExpired:
+            return True
+        return self._fail(f"ffmpeg exited at start: {self._tail() or 'no message'}")
+
+    def _tail(self) -> str:
+        try:
+            with open(self._log_path, "rb") as f:
+                return f.read()[-300:].decode("utf-8", "replace").strip().replace("\n", " ")
+        except OSError:
+            return ""
+
+    def _close_log(self) -> None:
+        if self._log is not None:
+            self._log.close()
+            self._log = None
+
+    def _wait(self, seconds: float) -> bool:
+        try:
+            self._proc.wait(timeout=seconds)
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+
+    def stop(self) -> RecordResult:
+        """Stop and finish the file: ``q`` on stdin, then SIGINT, then kill.  A killed recording has no
+        index and is discarded."""
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return RecordResult(False, self.reason or "not recording", encoder=self.encoder)
+        part = self.path + ".part"
+        graceful = proc.poll() is not None
+        if not graceful:
+            try:
+                proc.stdin.write(b"q\n")
+                proc.stdin.flush()
+            except (OSError, ValueError):
+                pass
+            graceful = self._wait(self.stop_timeout)
+        if not graceful:
+            try:
+                os.killpg(proc.pid, signal.SIGINT)
+            except (ProcessLookupError, PermissionError):
+                pass
+            graceful = self._wait(min(5.0, self.stop_timeout))
+        if not graceful:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                proc.kill()
+            self._wait(5.0)
+        try:
+            proc.stdin.close()
+        except (OSError, ValueError):
+            pass
+        self._close_log()
+        rc = proc.returncode
+        try:
+            if not graceful:
+                return self._discard(part, "ffmpeg did not stop when asked and was killed")
+            if rc not in (0, 255):                             # 255: ffmpeg's code for a SIGINT stop
+                return self._discard(part, f"ffmpeg failed (exit {rc}): {self._tail() or 'no message'}")
+            size = os.path.getsize(part) if os.path.isfile(part) else 0
+            if size == 0:
+                return self._discard(part, "ffmpeg wrote no video")
+            if size > self.max_bytes:
+                return self._discard(part, f"the video is larger than {self.max_bytes >> 20} MB")
+            os.replace(part, self.path)
+            return RecordResult(True, "", self.path, size, self.encoder)
+        finally:
+            try:
+                os.unlink(self._log_path)
+            except OSError:
+                pass
+
+    def _discard(self, part: str, why: str) -> RecordResult:
+        self.reason = why
+        try:
+            os.unlink(part)
+        except OSError:
+            pass
+        return RecordResult(False, why, encoder=self.encoder)
+
+    def abort(self) -> None:
+        """Kill ffmpeg now (the job was cancelled); nothing is kept."""
+        proc, self._proc = self._proc, None
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                proc.kill()
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+        self._close_log()
+        for p in (self.path + ".part", self._log_path):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass

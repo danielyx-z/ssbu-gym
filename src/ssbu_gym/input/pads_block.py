@@ -105,15 +105,17 @@ class PadsBlock:
             return self
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o666)
         self.fd = fd
+        header = MAGIC + _U32.pack(VERSION) + _U32.pack(0) + _U32.pack(PLAYERS) + b"\0" * 8
         if os.fstat(fd).st_size < SIZE:
             os.ftruncate(fd, SIZE)
-            header = MAGIC + _U32.pack(VERSION) + _U32.pack(0) + \
-                _U32.pack(PLAYERS) + b"\0" * 8
             os.pwrite(fd, header, 0)
             os.pwrite(fd, b"\0" * (REC * PLAYERS), HEADER)
         self.mm = mmap.mmap(fd, SIZE, access=mmap.ACCESS_WRITE)
         if self.mm[:4] != MAGIC or _U32.unpack_from(self.mm, 4)[0] < VERSION:
-            raise ValueError(f"{self.path}: not an SSBP pads block")
+            # a stale or corrupt file left in /dev/shm (a crash while it was created, another
+            # version): this client owns the block, so start it again instead of refusing to run
+            self.mm[:len(header)] = header
+            self.mm[HEADER:HEADER + REC * PLAYERS] = b"\0" * (REC * PLAYERS)
         self._seq = _U32.unpack_from(self.mm, 8)[0]
         return self
 

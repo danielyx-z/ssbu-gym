@@ -1,0 +1,1236 @@
+From e5fb721cfa0403ec07f77bc44b38e112a9bfc5f4 Mon Sep 17 00:00:00 2001
+From: danielyxz <danielyxz@users.noreply.invalid>
+Date: Tue, 24 Nov 2026 13:24:30 -0700
+Subject: [PATCH 1/2] runtime: RL hooks (control block, in-fight rematch reset,
+ lockstep gate, seeding, turbo speed, control-block pads) and a VirtualQuery
+ fast path
+
+Adds the pieces an external environment needs to drive the game: a control block (SSBU_RL), a direct rematch reset that starts every episode clean, a lockstep frame gate (SSBU_GATE), match seeding, pads from the control block, input without window focus, a frame-locked game clock, and the PROCMAP_QUERY ioctl for VirtualQuery when the installed kernel headers lack the macro. Documented in docs/RL_RUNTIME.md. Built on top of an upstream build with the incremental host link; each changed file compiles with clang.
+---
+ docs/RL_RUNTIME.md    |  31 ++
+ runtime/debug_mode.c  | 654 +++++++++++++++++++++++++++++++++++++++++-
+ runtime/hostrt.h      |  12 +
+ runtime/nnhid.c       |  90 +++++-
+ runtime/nnsdk.c       |  54 +++-
+ runtime/nntime.c      |  18 +-
+ runtime/plat_posix.c  |  17 ++
+ runtime/r1_state.c    |   7 +-
+ tools/lifter/build.py |   1 +
+ 9 files changed, 853 insertions(+), 31 deletions(-)
+ create mode 100644 docs/RL_RUNTIME.md
+
+diff --git a/docs/RL_RUNTIME.md b/docs/RL_RUNTIME.md
+new file mode 100644
+index 0000000..3a771d1
+--- /dev/null
++++ b/docs/RL_RUNTIME.md
+@@ -0,0 +1,31 @@
++# RL runtime hooks
++
++Hooks for driving the game from an external program (a Gymnasium environment,
++a bot).  Everything is off unless `SSBU_RL=1`.  No game files are involved.
++
++| Variable | Effect |
++|---|---|
++| `SSBU_RL=1` | publish `/dev/shm/ssbu_control.bin` (v2, 80 bytes): game frame, flags, state hash, speed; accept resets and commands |
++| `SSBU_RL_MODE=1` | reset by calling the game's own rematch entry in-fight (about 1 s) instead of walking the menus |
++| `SSBU_GATE=1` | lockstep: park the game thread on every frame boundary until the client allows more frames (`/dev/shm/ssbu_gate.bin`); needs `SSBU_SPEED != 1`; every decision is exactly N frames whatever the client's speed |
++| `SSBU_SPEED=<n>` | run the game n times faster (display clock) |
++| `SSBU_PAD_FROM_CTL=1` | player pads come from the control block (command 2) instead of an OS device |
++| `SSBU_INPUT_NO_FOCUS=1` | pads and keyboard stay live while another window has focus |
++| `SSBU_RL_RESET_STATUS=0` | do not force the WAIT status on reset (default: forced, so every episode starts clean) |
++| `SSBU_FIXED_SEED=<n>` | seed the match RNG at match start |
++
++Control block commands (`cmd`, `arg0..3`): 1 set seed, 2 set pad, 3 clear pad.
++A reset is requested by incrementing `reset_seq`; the runtime sets `ack_seq`
++when it is done.  With the gate armed the reset can also re-seed the RNG and park
++the game at reset frame + K.
++
++On a reset the runtime puts both fighters back to WAIT status, 0 % damage, no
++speed, the spawn positions and facing the centre.
++
++`VirtualQuery` (plat_posix.c): the `PROCMAP_QUERY` ioctl is used when the kernel
++has it even if the installed headers lack the macro (the text parse of
++`/proc/self/maps` was 17 % of the game thread).
++
++Status: the changes were built on top of an existing upstream build with the
++incremental host link and every changed file compiles with clang; a cold full
++build of this branch has not been run.
+diff --git a/runtime/debug_mode.c b/runtime/debug_mode.c
+index 5a9fb77..28e1622 100644
+--- a/runtime/debug_mode.c
++++ b/runtime/debug_mode.c
+@@ -6,8 +6,17 @@
+ #include <windows.h>
+ #include "runtime.h"
+ #include "hostrt.h"
++#ifndef _WIN32
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <unistd.h>
++#endif
+ 
+ uint64_t hook_address(const char *name);              /* fighter_sdk\hook_host.c (included by nnro.c) */
++void frame_clock_advance(void);                       /* nnsdk.c: fixed frame clock (also declared in hostrt.h) */
++uint64_t frame_clock_tick(void);
++void frame_clock_rebase(void);
+ 
+ static int safe_read(uint64_t addr, void *buf, size_t n) {
+     SIZE_T got = 0;
+@@ -58,10 +67,11 @@ static void scan_copies(uint64_t rec) {
+  * records; each write prints the guest functions on the stack of the writer (finds the code that fills the record). */
+ #include <tlhelp32.h>
+ /* SSBU_DEBUG_MATCH="p1=<fighter>,p2=<fighter>,stage=<name>,form=omega,cpu=<level>,items=off|on,time=<min>|stock=<n>" */
+-static struct { int p[4]; char stage[48]; int omega, cpu, items, time, stock; char text[256]; } g_dm = {{-1, -1, -1, -1}, "", 0, -1, -1, -1, -1, ""};
++static struct { int p[4]; char stage[48]; int omega, cpu, items, time, stock; char text[256]; } g_dm = {{-1, -1, -1, -1}, "", 0, -1, -1, 5, -1, ""};
+ static char g_dm_name[4][32];                          /* track V session 14: p3 / p4 (CPU players added to the panel states the screens left empty) */
+ static uint8_t g_dm_state1[0x230]; static int g_dm_state1_ok;      /* player 2's panel state as the game's function saw it: the template for p3 / p4 */
+-static int g_dm_p2type = -1, g_dm_applied, g_dm_fight, g_dm_form = -1, g_dm_hazards = -1;
++static int g_dm_p1type = -1, g_dm_p2type = -1, g_dm_applied, g_dm_fight, g_dm_form = -1, g_dm_hazards = -1;
++static int g_dm_players;                                /* SSBU_DEBUG_MATCH players=<n>: slots >= n are forced to "none" (0 = unchanged) */
+ static FILE *g_dm_list;
+ static uint64_t fighter_info_record(int id);
+ static void hex_lines(const char *tag, uint64_t base, int n) {
+@@ -72,13 +82,549 @@ static void hex_lines(const char *tag, uint64_t base, int n) {
+     }
+ }
+ 
++/* ---- R2 direct runtime reset (SSBU_RL=1, off by default).
++ * /dev/shm/ssbu_control.bin, SSBC v2 (80 bytes; the first 24 bytes are the
++ * v1 reset layout, so older readers keep working):
++ *   0 magic 4s "SSBC", 4 version (2), 8 reset_seq, 12 ack_seq, 16 state
++ *   (0 idle, 1 requested, 2 running, 3 done, 4 error), 20 flags
++ *   flags: bit0 fight_on, bit1 reset running, bit2 pad from ctl, bit3 turbo,
++ *   bit4 pad_from_ctl env, bit5 fixed seed, bit6 hash_valid,
++ *   bits 8..31 epoch (this process's pid low 24 bits; turbo_check rejects a
++ *   block left by another game process)
++ *   24 game_frame (presented frame), 28 state_hash, 32 seed
++ *   36 cmd_seq, 40 cmd, 44 arg0, 48 arg1, 52 arg2, 56 arg3,
++ *   60 cmd_ack, 64 ack_frame, 68 speed_milli, 72 pad0 (lt|rt<<8), 76 pad1
++ * cmds: 1 set_seed(arg0), 2 set_pad(arg1 XInput buttons, arg2 left stick
++ * x|y<<16, arg3 C-stick, pad0 lt|rt<<8), 3 clear_pad.  The runtime writes
++ * game_frame/state_hash/flags/seed/speed_milli every presented frame.
++ * The environment (gym_reset.py / control_block.py) increments reset_seq; this
++ * runtime notices the new value once per presented frame (the game's own
++ * thread: display.c calls debug_mode_frame) and calls the game's
++ * battle-start / rematch entry in-process; ack_seq is copied when the call
++ * returned, state says how.
++ * SSBU_RL_ADDR=<hex guest address> (research): the entry called, overriding the discovered default.
++ * SSBU_RL_A0..A3=<hex> (research): x0..x3 for that call. */
++typedef struct {
++    char magic[4];
++    uint32_t version, reset_seq, ack_seq, state, flags;
++    uint32_t game_frame, state_hash, seed;
++    uint32_t cmd_seq, cmd, arg0, arg1, arg2, arg3;
++    uint32_t cmd_ack, ack_frame, speed_milli;
++    uint32_t pad0, pad1;
++} RlCtl;                                                    /* v2, 80 bytes */
++_Static_assert(sizeof(RlCtl) == 80, "RlCtl v2 must be 80 bytes");
++static RlCtl *g_rl_ctl;
++static int g_rl_on = -1, g_rl_ready;
++static uint32_t g_rl_ack;
++static uint64_t g_rl_addr, g_rl_tpidr;
++static void *g_rl_stack;
++static uint64_t g_rl_args[4];
++static uint32_t g_rl_cmd_seen, g_rl_speed_milli = 1000, g_rl_seed_echo, g_rl_epoch;
++static int g_rl_pad_from_ctl, g_rl_fixed_seed, g_rl_pad_on;
++static uint32_t g_rl_fixed_seed_value = 1;
++static uint32_t g_rl_pad_btn, g_rl_pad_lt, g_rl_pad_rt;
++static int g_rl_pad_lx, g_rl_pad_ly, g_rl_pad_rx, g_rl_pad_ry;
++static volatile uint64_t g_rl_scene;                    /* the battle scene object (x0 of its update, 0x7101581270) */
++static ImportFn g_orig_scene_update;
++static int g_rl_mode = -1;                              /* 1 = call the rematch entry directly (default), 2 = end then rematch (slow, needs the results screen) */
++#define RL_PLAYER0 GA(0x71052c4730ULL)
++#define RL_TYPE_OFF 0x0aull
++#define RL_PLAYER_STRIDE 0x260ull
++static float g_rl_spawn[2][3]; static int g_rl_spawn_ok, g_rl_last_go;
++#define RL_SET_POS   0x710206aea0ull                     /* PostureModule__set_pos_impl(accessor, const Vector3f*) */
++#define RL_INIT_DMG  0x710200b6b0ull                     /* DamageModule__init_damage_impl(accessor, float) */
++#define RL_CLEAR_SPD 0x7102043990ull                     /* KineticModule__clear_speed_all_impl(accessor) */
++#define RL_SET_LR    0x710206af20ull                     /* PostureModule__set_lr_impl(accessor, float lr): +1 faces right */
++#define RL_CHG_STATUS 0x71020876c0ull                    /* StatusModule__change_status_request_impl(accessor, int kind, bool): queued, consumed by the fighter's own next update (the _force variant froze the fighters) */
++static int rl_init(void) {
++    if (g_rl_on >= 0) return g_rl_on;
++    g_rl_on = getenv("SSBU_RL") && atoi(getenv("SSBU_RL")) > 0;
++    if (!g_rl_on) return 0;
++#ifdef _WIN32
++    g_rl_epoch = (uint32_t)GetCurrentProcessId();
++#else
++    g_rl_epoch = (uint32_t)getpid();
++#endif
++#ifndef _WIN32
++    int fd = open("/dev/shm/ssbu_control.bin", O_RDWR | O_CREAT, 0666);
++    if (fd < 0) { printf("debug reset: cannot open /dev/shm/ssbu_control.bin: %s\n", strerror(errno)); fflush(stdout); return 0; }
++    if (ftruncate(fd, (off_t)sizeof(RlCtl)) != 0) { printf("debug reset: ftruncate: %s\n", strerror(errno)); close(fd); return 0; }
++    void *p = mmap(NULL, sizeof(RlCtl), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++    close(fd);
++    if (p == MAP_FAILED) { printf("debug reset: mmap: %s\n", strerror(errno)); fflush(stdout); return 0; }
++    g_rl_ctl = (RlCtl *)p;
++    if (memcmp(g_rl_ctl->magic, "SSBC", 4) != 0) { memset(g_rl_ctl, 0, sizeof *g_rl_ctl); memcpy(g_rl_ctl->magic, "SSBC", 4); }
++    if (g_rl_ctl->version < 2) g_rl_ctl->version = 2;
++    g_rl_ack = g_rl_ctl->reset_seq;
++    g_rl_ctl->ack_seq = g_rl_ack;
++    g_rl_ctl->state = 0;                                  /* idle: anything left in the block at startup is history */
++    g_rl_cmd_seen = g_rl_ctl->cmd_seq;
++    g_rl_pad_from_ctl = getenv("SSBU_PAD_FROM_CTL") != NULL;
++    g_rl_fixed_seed = getenv("SSBU_FIXED_SEED") != NULL;
++    {   const char *e = getenv("SSBU_FIXED_SEED");
++        g_rl_fixed_seed_value = e && *e ? (uint32_t)strtoul(e, NULL, 0) : 1u; }
++    {   const char *e = getenv("SSBU_SPEED"); double s = e && *e ? atof(e) : 1.0;
++        g_rl_speed_milli = s <= 0.0 ? 0u : (uint32_t)(s * 1000.0 + 0.5); }
++    {   const char *e = getenv("SSBU_RL_ADDR"), *m = getenv("SSBU_RL_MODE");
++        g_rl_addr = e && *e ? strtoull(e, NULL, 16) : 0x71014d4a20ull;    /* the rematch entry (see FINDINGS) */
++        g_rl_mode = m && *m ? atoi(m) : 1;                               /* 1 = direct rematch (default): the reset must happen in a live fight */
++        for (int i = 0; i < 4; i++) { char k[16]; snprintf(k, sizeof k, "SSBU_RL_A%d", i); const char *a = getenv(k); g_rl_args[i] = a && *a ? strtoull(a, NULL, 16) : 0; }
++        g_rl_stack = VirtualAlloc(NULL, 0x100000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
++    }
++    g_rl_ready = 1;
++    printf("debug reset: R2 on: control block v2 /dev/shm/ssbu_control.bin (seq %u), mode %d, entry %llx, speed %u/1000%s\n",
++           g_rl_ack, g_rl_mode, (unsigned long long)g_rl_addr, g_rl_speed_milli,
++           g_rl_pad_from_ctl ? ", pad from control block" : "");
++#else
++    printf("debug reset: R2: not implemented in the Windows build\n");
++#endif
++    fflush(stdout);
++    return g_rl_on;
++}
++static uint64_t rl_impl(void) {
++    uint64_t inst = hook_address("_ZN3lib9SingletonIN3app14FighterManagerEE9instance_E");
++    uint64_t mgr = inst ? sr64(inst) : 0;
++    return mgr ? sr64(mgr) : 0;
++}
++static int rl_live(void) {                                  /* only a live fight: the entries/menu state exist then */
++    uint64_t impl = rl_impl(); uint8_t go = 0;
++    return impl && safe_read(impl + 0xd2, &go, 1) && go;
++}
++static uint64_t g_rl_poll_frame;
++static uint32_t g_clock_advanced_for;                    /* poll frame whose clock step the scene hook already did */
++static void rl_scene_hook(Ctx *c, void *user) {              /* x0 = the battle scene object (see FINDINGS) */
++    (void)user;
++    g_rl_scene = c->x[0];
++    frame_clock_advance();                              /* before the fighters update: the motion module reads the tick after this */
++    g_clock_advanced_for = g_rl_poll_frame + 1;
++    g_orig_scene_update(c);
++}
++static int rl_invoke(uint64_t addr, uint64_t a0, const char *what) {
++    if (!addr || !g_rl_stack) { printf("debug reset: no entry for %s\n", what); fflush(stdout); return 0; }
++    Ctx c; memset(&c, 0, sizeof c);
++    c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
++    c.tpidr = g_rl_tpidr;                                   /* the game thread's TLS block (captured at the match set-up) */
++    c.x[0] = a0;
++    for (int i = 1; i < 4; i++) c.x[i] = g_rl_args[i];
++    call_guest(&c, GA(addr));
++    printf("debug reset: %s (entry %llx, a0 %llx) returned %llx\n", what, (unsigned long long)addr, (unsigned long long)a0, (unsigned long long)c.x[0]);
++    fflush(stdout);
++    return 1;
++}
++static int rl_invoke_f(uint64_t addr, uint64_t a0, float f, const char *what) {
++    if (!addr || !g_rl_stack) return 0;
++    Ctx c; memset(&c, 0, sizeof c);
++    c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
++    c.tpidr = g_rl_tpidr;
++    c.x[0] = a0;
++    c.v[0].f[0] = f;
++    call_guest(&c, GA(addr));
++    printf("debug reset: %s (entry %llx) returned %llx\n", what, (unsigned long long)addr, (unsigned long long)c.x[0]);
++    fflush(stdout);
++    return 1;
++}
++static uint64_t rl_acc(int i) {
++    uint64_t impl = rl_impl();
++    if (!impl || i < 0 || i > 1) return 0;
++    uint64_t entry = rd64(impl + 0x20 + 8ull * (uint64_t)i);
++    uint64_t obj = entry ? sr64(entry + 0x4160) : 0;
++    return obj ? sr64(obj + 0x20) : 0;
++}
++static float rl_f32(uint64_t a) { uint32_t v = 0; return safe_read(a, &v, 4) ? *(float *)&v : 0.0f; }
++static void rl_capture_spawn(void) {
++    for (int i = 0; i < 2; i++) {
++        uint64_t acc = rl_acc(i), pos = acc ? sr64(acc + 0x38) : 0;
++        if (!pos) continue;
++        for (int k = 0; k < 3; k++) g_rl_spawn[i][k] = rl_f32(pos + 0x30 + 4ull * (uint64_t)k);
++    }
++    g_rl_spawn_ok = 1;
++    printf("debug reset: spawn positions captured: (%g,%g,%g) (%g,%g,%g)\n", g_rl_spawn[0][0], g_rl_spawn[0][1], g_rl_spawn[0][2],
++           g_rl_spawn[1][0], g_rl_spawn[1][1], g_rl_spawn[1][2]);
++    fflush(stdout);
++}
++static void rl_reset_fighters(void) {                     /* the rematch entry re-arms the match but keeps the fighters' state */
++    uint64_t vec = (uint64_t)(uintptr_t)g_rl_stack + 0x2000;
++    for (int i = 0; i < 2; i++) {
++        uint64_t acc = rl_acc(i);
++        if (!acc) continue;
++        {   /* the rematch keeps the fighters' action status: a reset in the middle of a special, a guard or a hit used to
++             * start the next episode in that state.  Force WAIT (status 0) so every episode starts clean.
++             * SSBU_RL_RESET_STATUS=0 turns it off. */
++            static int on = -1;
++            if (on < 0) { const char *e = getenv("SSBU_RL_RESET_STATUS"); on = !(e && atoi(e) == 0); }
++            if (on) {
++                Ctx c; memset(&c, 0, sizeof c);
++                c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
++                c.tpidr = g_rl_tpidr;
++                c.x[0] = acc; c.x[1] = 0; c.x[2] = 1;
++                call_guest(&c, GA(RL_CHG_STATUS));
++                printf("debug reset: fighter %d -> WAIT (entry %llx)\n", i, (unsigned long long)RL_CHG_STATUS);
++                fflush(stdout);
++            }
++        }
++        rl_invoke_f(RL_INIT_DMG, acc, 0.0f, "damage -> 0");
++        rl_invoke(RL_CLEAR_SPD, acc, "clear speed");
++        if (g_rl_spawn_ok) {                              /* PostureModule__set_pos: x0 accessor, x1 &Vector3f */
++            Ctx c; memset(&c, 0, sizeof c);
++            c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
++            c.tpidr = g_rl_tpidr;
++            c.x[0] = acc; c.x[1] = vec;
++            for (int k = 0; k < 3; k++) { float f = g_rl_spawn[i][k]; uint32_t u; memcpy(&u, &f, 4); wr32(vec + 4ull * (uint64_t)k, u); }
++            call_guest(&c, GA(RL_SET_POS));
++            rl_invoke_f(RL_SET_LR, acc, g_rl_spawn[i][0] < 0.0f ? 1.0f : -1.0f, "face the centre");   /* the rematch keeps the old facing */
++            printf("debug reset: fighter %d -> spawn (entry %llx, acc %llx)\n", i, (unsigned long long)RL_SET_POS, (unsigned long long)acc);
++            fflush(stdout);
++        }
++    }
++}
++static uint32_t g_rl_want;
++static int g_rl_stage, g_rl_wait;                          /* stage 1: the match was ended, waiting for result mode */
++static void rl_done(int ok) {
++    g_rl_ack = g_rl_want;
++    g_rl_ctl->ack_seq = g_rl_ack; MemoryBarrier();
++    g_rl_ctl->state = ok ? 3 : 4; MemoryBarrier();
++    g_rl_stage = 0;
++    printf("debug reset: reset_seq %u done (%s), ack %u, state %u\n", g_rl_want, ok ? "returned" : "error", g_rl_ack, g_rl_ctl->state);
++    fflush(stdout);
++}
++
++/* ---- control block v2: per-frame status + a few commands ---------------- */
++static uint32_t rl_h(uint32_t h, uint32_t v) { h ^= v; h *= 16777619u; return h; }
++static int rl_u32(uint64_t a, uint32_t *v) { return a && safe_read(a, v, 4); }
++static uint32_t hd(const char *name, uint32_t v) { (void)name; return v; }
++static const char *const g_hd_pos[2][4] = {{"p1_0","p1_1","p1_2","p1_3"}, {"p2_0","p2_1","p2_2","p2_3"}};
++static const char *const g_hd_stock[2] = {"stock1","stock2"};
++static const char *const g_hd_cpu[2] = {"cpu1","cpu2"};
++static const char *const g_hd_reb[2] = {"reb1","reb2"};
++static const char *const g_hd_face[2] = {"face1","face2"};
++static const char *const g_hd_st[2] = {"st1","st2"};
++static const char *const g_hd_sit[2] = {"sit1","sit2"};
++static const char *const g_hd_mf[2] = {"mf1","mf2"};
++static const char *const g_hd_dmg[2] = {"dmg1","dmg2"};
++static const char *const g_hd_rng[4] = {"rng0","rng1","rng2","rng3"};
++static const int g_hash_full = 0;
++static uint32_t rl_state_hash(void) {
++    uint32_t h = 2166136261u;
++    uint64_t impl = rl_impl();
++    uint8_t go = 0;
++    int live = impl && safe_read(impl + 0xd2, &go, 1) && go;
++    h = rl_h(h, hd("live", live ? 1u : 0u));
++    for (int i = 0; i < 2; i++) {
++        uint64_t entry = impl ? rd64(impl + 0x20 + 8ull * (uint64_t)i) : 0;
++        h = rl_h(h, hd(i ? "e2" : "e1", entry ? 1u : 0u));
++        if (!entry) continue;
++        uint64_t rec = sr64(entry + 0xf8);
++        if (rec) {
++            uint32_t v; uint8_t b;
++            if (rl_u32(rec + 0xd8, &v)) h = rl_h(h, hd(g_hd_stock[i], v));
++            if (safe_read(rec + 0x92, &b, 1)) h = rl_h(h, hd(g_hd_cpu[i], b));
++            if (safe_read(rec + 0x38c, &b, 1)) h = rl_h(h, hd(g_hd_reb[i], b));
++        }
++        uint64_t acc = rl_acc(i);
++        if (!acc) continue;
++        uint64_t pos = sr64(acc + 0x38), st = sr64(acc + 0x40), mo = sr64(acc + 0x88), dm = sr64(acc + 0xa8);
++        if (pos) {
++            uint32_t v;
++            for (int k = 0; k < 4; k++) if (rl_u32(pos + 0x30 + 4ull * (uint64_t)k, &v)) h = rl_h(h, hd(g_hd_pos[i][k], v));
++            if (rl_u32(pos + 0xac, &v)) h = rl_h(h, hd(g_hd_face[i], v));
++        }
++        if (st) {
++            uint32_t v;
++            if (rl_u32(st + 0x98, &v)) h = rl_h(h, hd(g_hd_st[i], v));
++            if (rl_u32(st + 0xdc, &v)) h = rl_h(h, hd(g_hd_sit[i], v));
++        }
++        if (mo && g_hash_full) { uint32_t v; if (rl_u32(mo + 0x70, &v)) h = rl_h(h, hd(g_hd_mf[i], v)); }
++        if (dm) { uint64_t arr = sr64(dm + 0x18); uint32_t v; if (arr && rl_u32(arr, &v)) h = rl_h(h, hd(g_hd_dmg[i], v)); }
++    }
++    {   uint64_t g = GA(0x71052381c0ULL); uint32_t v;
++        for (int k = 0; k < 4; k++) if (rl_u32(g + 4ull * (uint64_t)k, &v)) h = rl_h(h, hd(g_hd_rng[k], v)); }
++    return h;
++}
++static void rl_set_seed(uint32_t seed) {
++    uint64_t g = GA(0x71052381c0ULL);
++    uint32_t x = seed ? seed : 0x9e3779b9u;
++    for (int k = 0; k < 4; k++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; wr32(g + 4ull * (uint64_t)k, x); }
++    g_rl_seed_echo = seed;
++    printf("debug reset: RNG seed -> 0x%08x\n", seed); fflush(stdout);
++}
++/* ---- two-player synthetic pads (/dev/shm/ssbu_pads.bin, SSBP v1) ----
++ * Written by the client with a seq counter (odd while writing), read here once
++ * per player-1 poll.  Layout: 24-byte header ("SSBP", version, seq, players,
++ * reserved) then 24 bytes per player: u32 buttons (XInput mask), s16 lx, ly,
++ * rx, ry, u8 lt, rt, u16 flags (bit0 connected), 8 reserved. */
++#define RL_PADS_PATH "/dev/shm/ssbu_pads.bin"
++#define RL_PADS_HDR 24
++#define RL_PADS_REC 24
++#define RL_PADS_SIZE (RL_PADS_HDR + 2 * RL_PADS_REC)
++typedef struct { uint32_t buttons; int16_t lx, ly, rx, ry; uint8_t lt, rt; uint16_t flags; uint32_t r0, r1; } RlPadRec;
++static void *g_rl_pads_map;
++static RlPadRec g_rl_pads[2];
++static int g_rl_pads_ok;
++static void rl_pads_map(void) {
++    if (g_rl_pads_map) return;
++    int fd = open(RL_PADS_PATH, O_RDONLY);
++    if (fd < 0) return;
++    void *p = mmap(NULL, RL_PADS_SIZE, PROT_READ, MAP_SHARED, fd, 0);
++    close(fd);
++    if (p == MAP_FAILED) return;
++    const uint32_t *h = (const uint32_t *)p;
++    if (memcmp(p, "SSBP", 4) != 0 || h[1] < 1 || h[3] < 2) { munmap(p, RL_PADS_SIZE); return; }
++    g_rl_pads_map = p;
++    printf("debug reset: two-player pads block %s\n", RL_PADS_PATH); fflush(stdout);
++}
++static void rl_pads_refresh(void) {
++    g_rl_pads_ok = 0;
++    if (!g_rl_pad_from_ctl) return;
++    rl_pads_map();
++    if (!g_rl_pads_map) return;
++    const volatile uint32_t *m = (const volatile uint32_t *)g_rl_pads_map;
++    for (int t = 0; t < 8; t++) {
++        uint32_t s1 = m[2];
++        if (s1 & 1) continue;
++        memcpy(g_rl_pads, (const char *)g_rl_pads_map + RL_PADS_HDR, RL_PADS_REC * 2);
++        uint32_t s2 = m[2];
++        if (s1 == s2) { g_rl_pads_ok = 1; return; }
++    }
++}
++int rl_pad_state_id(uint32_t id, uint32_t *buttons, int *lx, int *ly, int *rx, int *ry, int *lt, int *rt) {
++    if (!rl_init() || !g_rl_ctl || !g_rl_pad_from_ctl) return 0;
++    if (id < 2 && g_rl_pads_ok && (g_rl_pads[id].flags & 1)) {
++        *buttons = g_rl_pads[id].buttons;
++        *lx = g_rl_pads[id].lx; *ly = g_rl_pads[id].ly;
++        *rx = g_rl_pads[id].rx; *ry = g_rl_pads[id].ry;
++        *lt = g_rl_pads[id].lt; *rt = g_rl_pads[id].rt;
++        return 1;
++    }
++    if (id == 0 && g_rl_pad_on) {                       /* v2 single-pad fallback */
++        *buttons = g_rl_pad_btn;
++        *lx = g_rl_pad_lx; *ly = g_rl_pad_ly; *rx = g_rl_pad_rx; *ry = g_rl_pad_ry;
++        *lt = (int)g_rl_pad_lt; *rt = (int)g_rl_pad_rt;
++        return 1;
++    }
++    return 0;
++}
++int rl_pad_state(uint32_t *buttons, int *lx, int *ly, int *rx, int *ry, int *lt, int *rt) {
++    return rl_pad_state_id(0, buttons, lx, ly, rx, ry, lt, rt);
++}
++/* Is the pad at this slot in the block marked connected?  nnhid.c uses it so a writer can unplug and
++ * replug a synthetic pad: the game only hands a player slot to a pad it sees connect (a join event). */
++int rl_pad_connected(uint32_t id) {
++    if (!rl_init() || !g_rl_ctl || !g_rl_pad_from_ctl) return 1;   /* no block: the pad exists as before */
++    if (id >= 2) return 1;
++    rl_pads_refresh();
++    if (!g_rl_pads_ok) return 1;
++    return (g_rl_pads[id].flags & 1) ? 1 : 0;
++}
++static void rl_handle_command(void) {
++    uint32_t seq = g_rl_ctl->cmd_seq;
++    if (seq == g_rl_cmd_seen) return;
++    uint32_t cmd = g_rl_ctl->cmd, a0 = g_rl_ctl->arg0, a1 = g_rl_ctl->arg1, a2 = g_rl_ctl->arg2, a3 = g_rl_ctl->arg3;
++    if (g_rl_ctl->cmd_seq != seq) return;              /* torn command write: retry next frame */
++    g_rl_cmd_seen = seq;
++    switch (cmd) {
++        case 1: rl_set_seed(a0); break;
++        case 2:
++            g_rl_pad_btn = a1;
++            g_rl_pad_lx = (int16_t)(a2 & 0xffffu); g_rl_pad_ly = (int16_t)(a2 >> 16);
++            g_rl_pad_rx = (int16_t)(a3 & 0xffffu); g_rl_pad_ry = (int16_t)(a3 >> 16);
++            g_rl_pad_lt = g_rl_ctl->pad0 & 0xffu; g_rl_pad_rt = (g_rl_ctl->pad0 >> 8) & 0xffu;
++            g_rl_pad_on = 1;
++            break;
++        case 3: g_rl_pad_on = 0; break;
++        default: break;
++    }
++    g_rl_ctl->cmd_ack = seq; MemoryBarrier();
++    g_rl_ctl->ack_frame = g_rl_ctl->game_frame;
++}
++static int g_rl_was_live;
++void rl_publish_poll(void) {                       /* once per game frame, on the game thread (nnhid.c fill_pad, player 1 full-key) */
++    if (!rl_init() || !g_rl_ctl) return;
++    rl_pads_refresh();                              /* both players see the same snapshot this frame */
++    uint32_t gf = (uint32_t)(g_rl_poll_frame + 1);  /* player 1's poll index: the game polls it once per simulation step */
++    if (g_clock_advanced_for != gf) frame_clock_advance();   /* the battle scene hook normally did it before the fighters */
++    g_rl_poll_frame = gf;
++    rl_handle_command();
++    uint8_t go = 0;
++    uint64_t impl = rl_impl();
++    int live = impl && safe_read(impl + 0xd2, &go, 1) && go;
++    if (live && !g_rl_was_live) {
++        g_rl_was_live = 1;
++        frame_clock_rebase();                          /* same absolute time at the ready-go: animation variants do not depend on boot frames */
++        if (g_rl_fixed_seed) {
++            wr32(GA(0x710530d380ULL), g_rl_fixed_seed_value);   /* the match/setup seed: the same variant every run and speed */
++            rl_set_seed(g_rl_fixed_seed_value);
++        }   /* same initial RNG for every fight (turbo checks) */
++        g_rl_ctl->pad1 = (uint32_t)gf;              /* match-start frame (turbo_check anchors relative frames to it) */
++    } else if (!live) {
++        g_rl_was_live = 0;
++    }
++    uint32_t fl = (live ? 1u : 0u) | (g_rl_ctl->state == 2 ? 2u : 0u) |
++                  ((g_rl_pad_on || g_rl_pads_ok) ? 4u : 0u) | (g_rl_speed_milli != 1000 ? 8u : 0u) |
++                  (g_rl_pad_from_ctl ? 16u : 0u) | (g_rl_fixed_seed ? 32u : 0u) | 64u;
++    fl |= (g_rl_epoch & 0xffffffu) << 8;               /* bits 8..31: this process's epoch (turbo_check rejects a stale block) */
++    uint32_t h = rl_state_hash();
++    g_rl_ctl->state_hash = h;
++    g_rl_ctl->seed = g_rl_seed_echo;
++    g_rl_ctl->speed_milli = g_rl_speed_milli;
++    g_rl_ctl->flags = fl;
++    MemoryBarrier();
++    g_rl_ctl->game_frame = (uint32_t)gf;               /* written last: a reader that sees it gets the new hash */
++    MemoryBarrier();
++}
++/* ---- frame gate (SSBU_GATE=1): lockstep stepping for the RL environment.
++ * /dev/shm/ssbu_gate.bin, 48 bytes: 0 magic "SGAT", 4 version (1), 8 enable (client), 12 epoch (pid),
++ * 16 limit (client), 24 frame (runtime), 32 blocked (runtime), 40 flags, 44 pad.
++ * Once per presented frame, on the game thread, right after the frame was queued (display.c -> debug_mode_frame), the
++ * runtime publishes `frame` (the number of frames presented so far; fighter memory then holds the result of exactly
++ * that frame).  While `enable` is set it parks the game thread there as soon as frame >= limit and publishes
++ * blocked = frame (all ones while running).  A reader that sees blocked == F before and after its memory read has a
++ * consistent snapshot of frame F; the client then writes limit = F + n and the game runs exactly n more frames.
++ * Needs SSBU_SPEED != 1 (one simulation step per presented frame).  Off (one test of a static int per frame) unless
++ * SSBU_GATE is set.  A client that dies while the gate is enabled leaves the game parked: restart it. */
++typedef struct {
++    char magic[4];
++    uint32_t version, enable, epoch;
++    volatile uint64_t limit, frame, blocked;
++    uint32_t flags, pad;
++} RlGate;
++_Static_assert(sizeof(RlGate) == 48, "RlGate must be 48 bytes");
++static volatile RlGate *g_gate;
++static int g_gate_on = -1;
++static void rl_gate_init(void) {
++    const char *e = getenv("SSBU_GATE");
++    g_gate_on = e && atoi(e) > 0;
++    if (!g_gate_on) return;
++#ifndef _WIN32
++    int fd = open("/dev/shm/ssbu_gate.bin", O_RDWR | O_CREAT, 0666);
++    if (fd < 0 || ftruncate(fd, (off_t)sizeof(RlGate)) != 0) {
++        printf("debug gate: cannot open /dev/shm/ssbu_gate.bin: %s\n", strerror(errno)); fflush(stdout);
++        if (fd >= 0) close(fd);
++        g_gate_on = 0; return;
++    }
++    void *p = mmap(NULL, sizeof(RlGate), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++    close(fd);
++    if (p == MAP_FAILED) { printf("debug gate: mmap: %s\n", strerror(errno)); fflush(stdout); g_gate_on = 0; return; }
++    g_gate = (volatile RlGate *)p;
++    memset((void *)g_gate, 0, sizeof(RlGate));           /* anything left by an earlier game is history */
++    memcpy((void *)g_gate->magic, "SGAT", 4);
++    g_gate->version = 1;
++    g_gate->epoch = (uint32_t)getpid();
++    g_gate->blocked = ~0ull;
++    printf("debug gate: frame gate on /dev/shm/ssbu_gate.bin (disabled until a client enables it)\n"); fflush(stdout);
++#else
++    g_gate_on = 0;
++#endif
++}
++/* gate flags (client): bit0 = arm at the next reset, bit1 = `pad` holds a seed, bits 8..15 = frames to run after the
++ * reset before parking (0 -> 1).  The runtime applies them inside the reset (rl_poll), so the parked frame is
++ * reset frame + K whatever the wall clock did: the first observation of an episode is deterministic. */
++static int rl_gate_ready(void) {
++    if (g_gate_on < 0) rl_gate_init();
++    return g_gate_on > 0 && g_gate;
++}
++static uint32_t rl_gate_seed(void) {
++    return rl_gate_ready() && (g_gate->flags & 2u) ? g_gate->pad : 0u;
++}
++static void rl_gate_arm(long long frame) {
++    if (!rl_gate_ready() || !(g_gate->flags & 1u)) return;
++    uint32_t k = (g_gate->flags >> 8) & 0xffu;
++    if (!k) k = 1;
++    g_gate->limit = (uint64_t)frame + k;
++    MemoryBarrier();
++    g_gate->enable = 1;
++    g_gate->flags &= ~3u;
++}
++static void rl_gate_frame(long long frame) {
++    if (g_gate_on < 0) rl_gate_init();
++    if (g_gate_on <= 0) return;
++    volatile RlGate *g = g_gate;
++    uint64_t f = (uint64_t)frame;
++    g->frame = f;
++    MemoryBarrier();
++    if (!g->enable || f < g->limit) { g->blocked = ~0ull; return; }
++    g->blocked = f;                                    /* parked: the state in memory is frame f's result */
++    MemoryBarrier();
++    for (unsigned spins = 0; g->enable && f >= g->limit; spins++) {
++        if (spins < 4000) YieldProcessor(); else if (spins < 40000) Sleep(0); else Sleep(1);
++    }
++    MemoryBarrier();
++    g->blocked = ~0ull;
++}
++static void rl_poll(long long frame) {                      /* once per presented frame, on the game thread */
++    if (!rl_init() || !g_rl_ctl) return;
++    {   /* the spawn positions of this match, read at its first ready-go (the fighters stand there then) */
++        uint64_t impl = rl_impl(); uint8_t go = 0;
++        int on = impl && safe_read(impl + 0xd2, &go, 1) && go;
++        if (on && !g_rl_last_go) rl_capture_spawn();
++        g_rl_last_go = on;
++    }
++    if (g_rl_stage == 0) {
++        uint32_t seq = g_rl_ctl->reset_seq;
++        if (seq == g_rl_ack) return;
++        g_rl_want = seq; g_rl_wait = 0;
++        g_rl_ctl->state = 2; MemoryBarrier();
++        if (!rl_live()) { printf("debug reset: refused: no live fight\n"); fflush(stdout); rl_done(0); return; }
++        if (g_rl_mode == 2 && g_rl_scene) {                  /* the game's own end-of-match path, then its rematch entry */
++            rl_invoke(0x7101585b20ull, g_rl_scene, "end match");
++            g_rl_stage = 1;
++            return;
++        }
++        {   uint32_t gseed = rl_gate_seed();
++            if (gseed) wr32(GA(0x710530d380ULL), gseed);     /* the match/setup seed, before the records are built */
++            int ok = rl_invoke(g_rl_addr, g_rl_args[0], g_rl_mode == 1 ? "rematch (direct)" : "battle start");
++            if (ok) { rl_reset_fighters(); if (gseed) rl_set_seed(gseed); }
++            rl_done(ok);
++            if (ok) rl_gate_arm(frame);
++        }
++        return;
++    }
++    /* stage 1: wait until the game says result mode (impl+0xe9), at most 120 frames, then the rematch entry */
++    {   uint64_t impl = rl_impl(); uint8_t res = 0;
++        int ready = impl && safe_read(impl + 0xe9, &res, 1) && res;
++        if (ready || ++g_rl_wait > 120) {
++            printf("debug reset: result mode %s after %d frames; calling the rematch entry\n", ready ? "on" : "timeout", g_rl_wait);
++            fflush(stdout);
++            {   int ok = rl_invoke(g_rl_addr, g_rl_args[0], "rematch");
++                if (ok) rl_reset_fighters();
++                rl_done(ok);
++            }
++        }
++    }
++}
++
+ /* ---- SSBU_DEBUG_END="<n>s" (seconds of fight = n * 60 game frames) or "<n>" (frames): the frames presented while the game's
+  * own FighterManager says the fight is on (is_ready_go, impl + 0xd2) are counted (display.c calls debug_mode_frame once per
+  * presented frame); at the limit the exit request of a closed window is made (the normal shutdown path). */
+ int oe_exit_request(void);                             /* nnmisc.c */
+ static volatile LONG64 g_end_limit, g_end_fight_frames, g_end_fired;
+ static volatile LONG64 g_end_first_frame;
++/* SSBU_DEBUG_TYPES=1: at the first fight-on, print every byte offset where the
++ * two fighters' structures differ as 0 (P1, human) / 1 (P2, CPU) — candidates
++ * for the live control type that the AI dispatch reads. */
++static void debug_types_scan(void) {
++    uint64_t inst = hook_address("_ZN3lib9SingletonIN3app14FighterManagerEE9instance_E");
++    uint64_t mgr = inst ? sr64(inst) : 0, impl = mgr ? sr64(mgr) : 0;
++    if (!impl) { printf("debug types: no FighterManager\n"); return; }
++    uint64_t e0 = sr64(impl + 0x20), e1 = sr64(impl + 0x20 + 8);
++    if (!e0 || !e1) { printf("debug types: no entries\n"); return; }
++    printf("debug types: entry0 %llx entry1 %llx\n",
++           (unsigned long long)e0, (unsigned long long)e1);
++    for (uint64_t off = 0; off < 0x700; off++) {
++        uint8_t a = 0xff, b = 0xff;
++        if (!safe_read(e0 + off, &a, 1) || !safe_read(e1 + off, &b, 1)) continue;
++        if (a == 0 && b == 1) printf("debug types: entry +0x%llx  P1 0 / P2 1\n", (unsigned long long)off);
++    }
++    for (uint64_t off = 0; off < 0x400; off++) {
++        uint8_t a = 0xff, b = 0xff;
++        if (!safe_read(e0 + 0xf0 + off, &a, 1) || !safe_read(e1 + 0xf0 + off, &b, 1)) continue;
++        if (a == 0 && b == 1) printf("debug types: record +0x%llx  P1 0 / P2 1\n", (unsigned long long)off);
++    }
++    fflush(stdout);
++}
++
+ void debug_mode_frame(long long frame) {
++    rl_poll(frame);                                        /* R2 + v2 status/commands, once per game frame */
++    rl_gate_frame(frame);                                  /* SSBU_GATE: park here between decisions */
+     if (!g_end_limit && !g_dm.text[0]) return;
+     uint64_t inst = hook_address("_ZN3lib9SingletonIN3app14FighterManagerEE9instance_E");
+     uint64_t mgr = inst ? sr64(inst) : 0, impl = mgr ? sr64(mgr) : 0;
+@@ -88,12 +634,33 @@ void debug_mode_frame(long long frame) {
+         if (was_go) { printf("debug match: fight off (ready-go cleared) at presented frame %lld after %lld fight frames\n", frame, (long long)g_end_fight_frames); fflush(stdout); }
+         was_go = 0; return;
+     }
+-    if (!was_go) { was_go = 1; InterlockedExchange64(&g_end_fight_frames, 0); }
++    if (!was_go) {
++        was_go = 1; InterlockedExchange64(&g_end_fight_frames, 0);
++        static int types_done;
++        if (!types_done && getenv("SSBU_DEBUG_TYPES")) { types_done = 1; debug_types_scan(); }
++    }
+     LONG64 n = InterlockedIncrement64(&g_end_fight_frames);
+     if (n == 1) {
+         g_end_first_frame = frame;
++        if (g_rl_ctl) g_rl_ctl->pad1 = (uint32_t)frame;   /* match-start presented frame (turbo_check anchors relative frames to it) */
+         uint64_t sel = GA(0x71053097c0ULL) + 0x20ull * (rd32(GA(0x7105309968ULL)) < 3 ? rd32(GA(0x7105309968ULL)) : 0);
+         uint64_t r0 = fighter_info_record(0), r1 = fighter_info_record(1);
++        if (g_dm.stock > 0) {                          /* SSBU_DEBUG_MATCH stock=<n>: the saved rule on this build is 0, force it */
++            wr8(GA(0x71052c41b0ULL) + 5, 1);           /* match block: rule kind = stock */
++            wr8(GA(0x71052c41b0ULL) + 0xa, (uint8_t)g_dm.stock);
++            wr8(GA(0x71052c41b0ULL) + 0x4c, (uint8_t)g_dm.stock);   /* the count the fight-on line calls "stock" */
++            wr8(GA(0x71052c41b0ULL) + 0xb, 0);         /* disable the saved time limit */
++            wr32(GA(0x71052c41b0ULL) + 0x40, 0);       /* the time limit derived from the panel (1/8 s units) */
++            if (r0) wr32(r0 + 0xd8, (uint32_t)g_dm.stock);
++            if (r1) wr32(r1 + 0xd8, (uint32_t)g_dm.stock);
++            printf("debug match: stock count forced to %d (match block +0x0a/+0x4c, records +0xd8)\n", g_dm.stock);
++            fflush(stdout);
++        }
++        if (g_dm.time > 0) {                           /* SSBU_DEBUG_MATCH time=<min>: 5 minutes by default */
++            wr32(GA(0x71052c41b0ULL) + 0x48, (uint32_t)g_dm.time * 3600u);   /* the block's countdown in frames */
++            printf("debug match: time limit forced to %d min (%u frames, match block +0x48)\n", g_dm.time, (unsigned)g_dm.time * 3600u);
++            fflush(stdout);
++        }
+         printf("debug match: fight %d on (the game's ready-go) at presented frame %lld: p1 kind %d (%s), p2 kind %d (%s) type %d cpu power %d | stage id 0x%x (match block + 0x420), chosen ui_stage %llx form %d (0 normal, 1 battlefield, 2 omega) flags %x/%x (%s) | rule: stock %d, item appear %d; stocks in the fighters' records %d / %d\n", g_dm_fight, frame,
+                (int)(int8_t)rd8(GA(0x71052c4738ULL)), g_dm_name[0], (int)(int8_t)rd8(GA(0x71052c4738ULL) + 0x260), g_dm_name[1], rd8(GA(0x71052c4730ULL) + 0x260 + 0xa), rd8(GA(0x71052c4730ULL) + 0x260 + 0x79),
+                rd32(GA(0x71052c41b0ULL) + 0x420), (unsigned long long)rd64(sel), rd32(sel + 8), rd32(sel + 0xc), rd8(GA(0x7105309985ULL)), g_dm.stage,
+@@ -146,7 +713,8 @@ static void parse_match(const char *s) {
+     for (char *t = strtok(buf, ","); t; t = strtok(NULL, ",")) {
+         char *eq = strchr(t, '='); if (!eq) continue;
+         *eq = 0; const char *k = t, *v = eq + 1;
+-        if (!strcmp(k, "p1")) { g_dm.p[0] = fighter_kind_by_name(v); snprintf(g_dm_name[0], sizeof g_dm_name[0], "%s", v); }
++        if (!strcmp(k, "p1") && (!strcmp(v, "cpu") || !strcmp(v, "human"))) g_dm_p1type = !strcmp(v, "cpu");
++        else if (!strcmp(k, "p1")) { g_dm.p[0] = fighter_kind_by_name(v); snprintf(g_dm_name[0], sizeof g_dm_name[0], "%s", v); }
+         else if (!strcmp(k, "p2") && (!strcmp(v, "cpu") || !strcmp(v, "human"))) g_dm_p2type = !strcmp(v, "cpu");
+         else if (!strcmp(k, "p2")) { g_dm.p[1] = fighter_kind_by_name(v); snprintf(g_dm_name[1], sizeof g_dm_name[1], "%s", v); }
+         else if (!strcmp(k, "p3") || !strcmp(k, "p4")) { int i = k[1] - '1'; g_dm.p[i] = fighter_kind_by_name(v); snprintf(g_dm_name[i], sizeof g_dm_name[i], "%s", v); }
+@@ -157,6 +725,7 @@ static void parse_match(const char *s) {
+         else if (!strcmp(k, "items")) g_dm.items = !strcmp(v, "on");
+         else if (!strcmp(k, "time")) g_dm.time = atoi(v);
+         else if (!strcmp(k, "stock")) g_dm.stock = atoi(v);
++        else if (!strcmp(k, "players")) { int n = atoi(v); g_dm_players = n < 1 ? 1 : n > 8 ? 8 : n; }
+     }
+     printf("debug match: requested %s -> p1 kind %d, p2 kind %d, stage %s%s\n", s, g_dm.p[0], g_dm.p[1], g_dm.stage, g_dm.omega ? " (omega)" : "");
+ }
+@@ -339,6 +908,13 @@ static ImportFn g_orig_controls_fill;
+ static void controls_fill_hook(Ctx *c, void *user) {
+     (void)user;
+     g_orig_controls_fill(c);
++    if (getenv("SSBU_PAD_FROM_CTL")) {                 /* self-play: the per-player controls blocks after the game assigned them */
++        uint64_t so = sr64(GA(0x71052c40f0ULL));
++        if (so) { hex_lines("selfplay ctrl: singleton", so, 0x120);
++                  hex_lines("selfplay ctrl: p1 block", so + 0x18, 0x50);
++                  hex_lines("selfplay ctrl: p2 block", so + 0x68, 0x50);
++                  printf("selfplay ctrl: singleton %llx p1 %llx p2 %llx\n", (unsigned long long)so, (unsigned long long)sr64(so + 0x18), (unsigned long long)sr64(so + 0x68)); fflush(stdout); }
++    }
+     if (!g_hs_lwr || !g_lwr_ctl_ok || g_lwr_ctl_applied) return;
+     uint64_t o = sr64(GA(0x71052c40f0ULL)); if (!o) return;
+     for (int i = 0; i < 2; i++) {
+@@ -468,6 +1044,7 @@ static void hs_apply(uint64_t st, int idx, uint32_t type_was) {
+ }
+ static void match_player_hook(Ctx *c, void *user) {
+     (void)user;
++    g_rl_tpidr = c->tpidr;                                 /* R2: the game thread's TLS block, for calls from debug_mode_frame */
+     uint64_t st = c->x[0], rec = c->x[3]; int idx = (int)c->x[1];
+     uint64_t was = rd64(st + 0x88); uint32_t type_was = rd32(st + 0x78);
+     if (idx == 0) { g_hs_p1_ok = safe_read(st, g_hs_p1, sizeof g_hs_p1); InterlockedIncrement(&g_dm_setups); }
+@@ -475,8 +1052,16 @@ static void match_player_hook(Ctx *c, void *user) {
+         char line[256];
+         if (fgets(line, sizeof line, g_dm_list)) { line[strcspn(line, "\r\n")] = 0; if (line[0]) { g_dm_fight++; parse_match(line); } }
+     }
+-    if (g_dm.stock > 0 && type_was != 3 && rd8(st + 5) == 1) wr8(st + 0xa, (uint8_t)g_dm.stock);   /* state + 5: rule kind (1 = stock), + 0xa: stocks -> record + 0x18 */
+-    if ((idx == 2 || idx == 3) && g_dm_name[idx][0] && g_dm_state1_ok) {      /* session 14: p3 / p4 = CPU players. An empty panel (type 3) takes player 2's state as the template */
++    if (g_rl_fixed_seed) wr32(GA(0x710530d380ULL), g_rl_fixed_seed_value);   /* match/setup seed, before the records are built */
++    if (g_dm.stock > 0) {                                  /* force the saved 0-stock/time rule (no menu edit) */
++        if (idx == 0) { wr8(MELEE_INFO + 5, 1); wr8(MELEE_INFO + 0xa, (uint8_t)g_dm.stock); wr8(MELEE_INFO + 0x4c, (uint8_t)g_dm.stock); wr8(MELEE_INFO + 0xb, 0); wr32(MELEE_INFO + 0x40, 0); }
++        if (idx >= 0 && idx < 2 && type_was != 3) { wr8(st + 5, 1); wr8(st + 0xa, (uint8_t)g_dm.stock); wr8(st + 0xb, 0); }
++    }
++    if (g_dm.time > 0 && idx >= 0 && idx < 2 && type_was != 3) {   /* SSBU_DEBUG_MATCH time=<min>: the rule header's seconds (+8) and the block's frames (+0x48) */
++        wr16(st + 8, (uint16_t)(g_dm.time * 60));
++        if (idx == 0) wr32(MELEE_INFO + 0x48, (uint32_t)g_dm.time * 3600u);
++    }
++    if ((idx == 2 || idx == 3) && g_dm_name[idx][0] && g_dm_state1_ok && (!g_dm_players || idx < g_dm_players)) {      /* session 14: p3 / p4 = CPU players. An empty panel (type 3) takes player 2's state as the template */
+         static int mode = -1;
+         if (mode < 0) mode = getenv("SSBU_DEBUG_P34") ? atoi(getenv("SSBU_DEBUG_P34")) : 1;      /* 1 copy the whole state of player 2 (default), 2 only the fields known */
+         if (type_was == 3 || rd32(st + 0x78) != 1) {
+@@ -495,10 +1080,18 @@ static void match_player_hook(Ctx *c, void *user) {
+     if (getenv("SSBU_DEBUG_STATEDUMP") && idx >= 0 && idx < 2) {       /* S20t: the panel state as the screens left it (find the Mii fields) */
+         char tag[48]; snprintf(tag, sizeof tag, "debug state: p%d ", idx); hex_lines(tag, st, 0x480); fflush(stdout);
+     }
++    {   /* p1=cpu|human / p2=cpu|human: the panel state's player type (0 human, 1 CPU, 2 amiibo, 3 none), for player 1 too.
++         * Applied even when no fighter name is asked for this player (the fighter stays the screen's own choice). */
++        int want = idx == 0 ? g_dm_p1type : idx == 1 ? g_dm_p2type : -1;
++        if (want >= 0 && type_was != 3 && !(getenv("SSBU_DEBUG_KEEP") && (atoi(getenv("SSBU_DEBUG_KEEP")) >> idx & 1))) {
++            wr32(st + 0x78, (uint32_t)want);
++            if (want == 1 && g_dm.cpu > 0) { wr8(st + 0x91, (uint8_t)g_dm.cpu); wr32(st + 0x224, 0xffffffffu); }
++            g_dm_applied |= 1 << idx;
++        }
++    }
+     if (idx >= 0 && idx < 2 && g_dm_name[idx][0] && type_was != 3 && !(getenv("SSBU_DEBUG_KEEP") && (atoi(getenv("SSBU_DEBUG_KEEP")) >> idx & 1))) {   /* SSBU_DEBUG_KEEP=<mask>: keep the screens' own choice for these players (S20t) */
+         char nm[64]; snprintf(nm, sizeof nm, "ui_chara_%s", g_dm_name[idx]);
+         wr64(st + 0x88, 0xc100000000000000ull | hash40(nm));
+-        if (idx == 1 && g_dm_p2type >= 0) wr32(st + 0x78, (uint32_t)g_dm_p2type);
+         if (g_dm.cpu > 0 && rd32(st + 0x78) == 1) { wr8(st + 0x91, (uint8_t)g_dm.cpu); wr32(st + 0x224, 0xffffffffu); }   /* level 1..9; the game maps it to the power in record + 0x79 (0, 15, 21, 31, 42, 48, 60, 75, 100) */
+         g_dm_applied |= 1 << idx;
+     }
+@@ -522,6 +1115,7 @@ static void match_player_hook(Ctx *c, void *user) {
+     if (idx == 0) { void nnhid_lwr_styles(int on, int gc0, int gc1); nnhid_lwr_styles(0, 0, 0); }      /* (R3 lwr) a new set-up: the ports in their own kinds again */
+     if (idx == 0) { void rbn_set_setup_waiting(int waiting); rbn_set_setup_waiting(c->x[30] == GA(0x71017911dcULL)); }      /* (R3 lwr) a Local Wireless room's waiting-stage fight: built from its own set-up (runs lwres2 / lwres3: return address 0x71017911dc; the room's match and the select screens: 0x710178f498) */
+     if (g_hs_wanted) hs_apply(st, idx, type_was);       /* R3: the match both online games agreed (rb_net.c handshake) */
++    if (g_dm_players > 0 && idx >= g_dm_players && idx < 8) wr32(st + 0x78, 3);      /* players=<n>: no panels/records beyond n */
+     if (idx == 1) g_dm_state1_ok = safe_read(st, g_dm_state1, sizeof g_dm_state1);
+     g_orig_player_record(c);
+     if (idx == 1 && g_hs_lwr && g_lwr_ctl_ok) for (int i = 0; i < 2; i++) wr8(MI_PLAYER(i) - 8 + 0x48, g_lwr_ctl[i][LWR_CTL]);      /* (R3 lwr) each player's own option byte (record + 0x48, see lwr_own_controls) */
+@@ -644,13 +1238,37 @@ static DWORD WINAPI dump_thread(LPVOID arg) {
+  *   SSBU_RB_NET_AUTOP2=0|1   off / on (default: on when the handshake is wanted) */
+ #define PANEL(i) (GA(0x7105307770ULL) + 0x1c8ull * (uint64_t)(i))
+ static ImportFn g_orig_panel_copy;
+-static int g_p2none = -1, g_autop2 = -1; static volatile LONG g_autop2_made;
++static int g_p2none = -1, g_autop2 = -1, g_sp_p2 = -1; static volatile LONG g_autop2_made;
+ static void panel_copy_hook(Ctx *c, void *user) {
+     (void)user;
+     uint64_t base = c->x[0]; uint32_t idx = (uint32_t)c->x[1];
+     g_orig_panel_copy(c);
++    g_rl_tpidr = c->tpidr;                               /* R2: the game thread's TLS at the select screen too (start a match from it) */
++    if (g_dm.stock > 0 && idx < 2) {                     /* force the stock rule this early: the match block is built after this copy */
++        uint64_t e = base + 0x10 + 0x1c8ull * (uint64_t)idx;
++        wr8(e + 5, 1);
++        wr8(e + 0xa, (uint8_t)g_dm.stock);
++        wr8(e + 0xb, 0);                                 /* disable the saved time limit (0 = stock only) */
++    }
++    if (g_dm_players > 0 && idx >= (uint32_t)g_dm_players && idx < 8) {      /* players=<n>: only n panels, the rest "none" */
++        uint64_t e = base + 0x10 + 0x1c8ull * (uint64_t)idx;
++        wr32(e + 0x30, 3); wr32(e + 0x34, 0xffffffffu);
++        wr64(e + 0x38, 0xc1ffff0000000000ull); wr64(e + 0x40, 0xc1ffff0000000000ull);
++        wr8(e + 0x48, 0); wr8(e + 0x49, 0);
++        printf("debug match: select screen: panel %u forced to none (players=%d)\n", idx, g_dm_players);
++        fflush(stdout);
++        return;
++    }
+     if (idx != 1) return;
+     uint64_t e = base + 0x10 + 0x1c8ull;
++    {   const char *pc = getenv("SSBU_SELFPLAY_P2CTRL");
++        if (pc && *pc) { wr8(e, (uint8_t)strtoul(pc, NULL, 0));
++            printf("selfplay: player 2 controller byte -> %s\n", pc); fflush(stdout); } }
++    if (g_sp_p2 > 0 && rd32(e + 0x30) == 1) {          /* self-play (SSBU_PAD_FROM_CTL): a saved CPU panel would keep the second pad from joining */
++        printf("selfplay: player 2 panel was a CPU: cleared to none so the second pad joins at the select screen\n");
++        wr32(e + 0x30, 3); wr32(e + 0x34, 0xffffffffu); wr64(e + 0x38, 0xc1ffff0000000000ull); wr64(e + 0x40, 0xc1ffff0000000000ull);
++        fflush(stdout);
++    }
+     if (g_p2none > 0 && rd32(e + 0x30) != 3) {
+         printf("debug panels: entry 1 copied as type %u: made none (SSBU_RB_NET_P2NONE)\n", rd32(e + 0x30));
+         wr32(e + 0x30, 3); wr32(e + 0x34, 0xffffffffu); wr64(e + 0x38, 0xc1ffff0000000000ull); wr64(e + 0x40, 0xc1ffff0000000000ull);
+@@ -688,21 +1306,35 @@ static DWORD WINAPI panel_thread(LPVOID arg) {
+     return 0;
+ }
+ void debug_mode_init(void) {
++    if (rl_init()) {                                       /* R2 direct reset: capture the battle scene object each frame */
++        int id = hook_install(GA(0x7101581270ULL), rl_scene_hook, NULL, &g_orig_scene_update);
++        printf("debug reset: hook on the battle scene update 7101581270: id %d\n", id);
++        fflush(stdout);
++    }
+     if (getenv("SSBU_DEBUG_PANELS")) CreateThread(NULL, 0, panel_thread, NULL, 0, NULL);
+     const char *end = getenv("SSBU_DEBUG_END"), *list = getenv("SSBU_DEBUG_MATCH_LIST");
+     if (end && atof(end) > 0) { g_end_limit = (LONG64)(strchr(end, 's') ? atof(end) * 60.0 : atof(end)); printf("debug end: the run ends after %lld fight frames\n", (long long)g_end_limit); }
+     if (list && !(g_dm_list = fopen(list, "r"))) printf("debug match: SSBU_DEBUG_MATCH_LIST: cannot open %s\n", list);
+     if (g_dm_list && !getenv("SSBU_DEBUG_MATCH")) snprintf(g_dm.text, sizeof g_dm.text, "(list)");
++    if (getenv("SSBU_DEBUG_MATCH")) parse_match(getenv("SSBU_DEBUG_MATCH"));      /* before the hooks: players=<n> needs the panel hook */
+     g_hs_wanted = rbn_handshake_wanted();
+     {   const char *e = getenv("SSBU_RB_NET_P2NONE"), *a = getenv("SSBU_RB_NET_AUTOP2");      /* (hs12) the select screen's player 2 for an online match */
+         g_p2none = e && atoi(e) > 0; g_autop2 = a && a[0] ? atoi(a) > 0 : g_hs_wanted;
+-        if (g_p2none || g_autop2) printf("debug match: hook on the select screen's table copy %llx: id %d (auto player 2 %s%s)\n", GA(0x710179e440ULL), hook_install(GA(0x710179e440ULL), panel_copy_hook, NULL, &g_orig_panel_copy),
+-                                         g_autop2 ? "on" : "off", g_p2none ? "; test: entry 1 copied as none" : ""); }
++        /* self-play: the two-player pads block gives player 2 a pad, so the select screen must not open with a CPU
++         * panel (a joined pad only takes a free panel).  A p2= in the match keeps the debug match's own choice. */
++        if (getenv("SSBU_PAD_FROM_CTL") && !(g_dm.text[0] && strstr(g_dm.text, "p2="))) g_sp_p2 = 1;
++        if (g_p2none || g_autop2 || g_sp_p2 > 0 || g_dm_players > 0) printf("debug match: hook on the select screen's table copy %llx: id %d (auto player 2 %s%s%s%s)\n", GA(0x710179e440ULL), hook_install(GA(0x710179e440ULL), panel_copy_hook, NULL, &g_orig_panel_copy),
++                                         g_autop2 ? "on" : "off", g_p2none ? "; test: entry 1 copied as none" : "",
++                                         g_sp_p2 > 0 ? "; self-play: CPU panel cleared for the second pad" : "",
++                                         g_dm_players > 0 ? "; players=" : ""); }
+     if (getenv("SSBU_DEBUG_MATCH") || g_dm_list || g_hs_wanted) {
+-        if (getenv("SSBU_DEBUG_MATCH")) parse_match(getenv("SSBU_DEBUG_MATCH"));
+         printf("debug match: hook on the player record builder %llx: id %d\n", FN_PLAYER_RECORD, hook_install(FN_PLAYER_RECORD, match_player_hook, NULL, &g_orig_player_record));
+         if (g_hs_wanted) printf("debug match: hook on the match controls set-up %llx: id %d (R3 lwr: Local Wireless room matches, each player's own controls)\n", (unsigned long long)GA(0x7101780440ULL), hook_install(GA(0x7101780440ULL), controls_fill_hook, NULL, &g_orig_controls_fill));
+     }
++    if (getenv("SSBU_PAD_FROM_CTL") && !g_hs_wanted) {
++        printf("selfplay: hook on the match controls set-up %llx: id %d\n", (unsigned long long)GA(0x7101780440ULL), hook_install(GA(0x7101780440ULL), controls_fill_hook, NULL, &g_orig_controls_fill));
++        fflush(stdout);
++    }
+     if (getenv("SSBU_DEBUG_RESEARCH")) printf("debug research: hook on the entry set-up: id %d\n", hook_install(FN_ENTRY_SETUP, research_entry_setup, NULL, &g_orig_entry_setup));
+     if (getenv("SSBU_DEBUG_DUMP") || g_dm.text[0] || g_end_limit ||getenv("SSBU_DEBUG_RESEARCH") || getenv("SSBU_DEBUG_WATCHENTRY")) CreateThread(NULL, 0, dump_thread, NULL, 0, NULL);
+ }
+diff --git a/runtime/hostrt.h b/runtime/hostrt.h
+index d1f1193..d7b02ee 100644
+--- a/runtime/hostrt.h
++++ b/runtime/hostrt.h
+@@ -55,6 +55,18 @@ typedef struct {
+ } MainLayout;
+ extern MainLayout g_main;
+ uint64_t ga(uint64_t addr_13_0_4);
++/* nnsdk.c: the guest's nn::os::GetSystemTick clock.  frame_clock_advance() is
++ * called once per presented frame (display.c -> debug_mode_frame); with the
++ * fixed clock on, the guest sees exactly TICK_HZ/60 per frame at any
++ * SSBU_SPEED.  frame_clock_enabled() reads SSBU_FIXED_CLOCK (default: on when
++ * SSBU_FIXED_SEED or SSBU_SPEED is set). */
++int frame_clock_enabled(void);
++uint64_t frame_clock_tick(void);
++uint64_t frame_clock_seconds(void);
++void frame_clock_advance(void);
++void frame_clock_rebase(void);
++void rl_publish_poll(void);
++int rl_pad_state_id(uint32_t id, uint32_t *buttons, int *lx, int *ly, int *rx, int *ry, int *lt, int *rt);
+ #define GA(a) ga(a)
+ 
+ #endif
+diff --git a/runtime/nnhid.c b/runtime/nnhid.c
+index ca98b57..4113957 100644
+--- a/runtime/nnhid.c
++++ b/runtime/nnhid.c
+@@ -164,6 +164,10 @@ static void seq_tick(void) {                              /* once per poll of pl
+                 g_seq[g_seq_count].kind = SEQ_DRAWS;
+                 g_seq[g_seq_count].need = 20;
+                 if (sscanf(tok + 7, "%d-%d/%d", &g_seq[g_seq_count].lo, &g_seq[g_seq_count].hi, &g_seq[g_seq_count].need) < 2) { printf("input sequence: bad step %s\n", tok); break; }
++                /* NOTE: @draws windows are absolute presented-frame counts.  At SSBU_SPEED>1 the front
++                 * end presents faster, so the same wall time is many more draws and a window can be
++                 * stepped over (found while starting a 4x run: the intro movie alone outruns them).
++                 * Drive a turbo boot with wall-clock key presses instead, or use @until: steps. */
+             } else if (tok[0] == '@') {
+                 g_seq[g_seq_count].kind = SEQ_MARK;
+                 strncpy(g_seq[g_seq_count].mark, tok + 1, sizeof g_seq[0].mark - 1);
+@@ -253,6 +257,16 @@ static int keyboard_ours(void) {
+     static int mode = -1;
+     static LONG64 checked_at = -1;
+     static int ours;
++    {   /* SSBU_INPUT_NO_FOCUS=1: the pad and keyboard stay live even while another window has the focus.
++         * Needed by the headless training loop on a locked/unfocused desktop (the pads share this gate). */
++        static int nofocus = -1;
++        if (nofocus < 0) {
++            const char *e = getenv("SSBU_INPUT_NO_FOCUS");
++            nofocus = e && *e && strcmp(e, "0") != 0;
++            if (nofocus) { printf("nn::hid: SSBU_INPUT_NO_FOCUS: pads and keyboard stay live without window focus\n"); fflush(stdout); }
++        }
++        if (nofocus) return 1;
++    }
+     if (mode < 0) mode = (getenv("SSBU_SEQ") || getenv("SSBU_PLAY")) && !getenv("SSBU_SEQ_KEYBOARD") ? 0 : 1;
+     if (!mode) return 0;
+     if (checked_at != g_sampling) {                       /* once per poll */
+@@ -413,24 +427,37 @@ static const float g_vib_default[4] = {0.0f, 160.0f, 0.0f, 320.0f};
+  * The self-test (nnhid_selftest_xinput) uses the same boundary with a state it sets itself, on slot 1. */
+ static int g_x_synth;                                         /* 1 = SSBU_XINPUT_SYNTH run, 2 = self-test */
+ static int sdl_on(void) { return g_sdl_pad && !g_x_synth; }
++int rl_pad_state(uint32_t *buttons, int *lx, int *ly, int *rx, int *ry, int *lt, int *rt);   /* debug_mode.c, control block v2 */
++int rl_pad_state_id(uint32_t id, uint32_t *buttons, int *lx, int *ly, int *rx, int *ry, int *lt, int *rt);   /* two-player pads block */
++int rl_pad_connected(uint32_t id);   /* two-player pads block: 0 = the writer unplugged this slot */
++void rl_publish_poll(void);                            /* debug_mode.c: v2 status/hash once per game frame (turbo checks) */
+ static struct { XState st; int connected, wireless; long long gets, sets; XVibration last, max; } g_xs[4];
+ static DWORD WINAPI synth_get_state(DWORD slot, XState *out) {
+     if (slot > 3) return 1167;
+     g_xs[slot].gets++;
+-    if (g_x_synth == 1 && slot == 0) {
++    int from_ctl = getenv("SSBU_PAD_FROM_CTL") != NULL;
++    if (g_x_synth == 1 && (slot == 0 || (from_ctl && slot == 1))) {
+         static const struct { int vk; WORD x; } m[] = {
+             {'Z', 0x2000}, {'X', 0x1000}, {'C', 0x8000}, {'V', 0x4000}, {'Q', 0x0100}, {'E', 0x0200}, {VK_RETURN, 0x0010}, {VK_BACK, 0x0020},
+             {'I', 0x0001}, {'K', 0x0002}, {'J', 0x0004}, {'L', 0x0008},
+         };
+         XGamepad g;
+         memset(&g, 0, sizeof g);
+-        for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (seq_key(m[i].vk)) g.buttons |= m[i].x;
+-        g.lt = seq_key('A') ? 255 : 0;
+-        g.rt = seq_key('S') ? 255 : 0;
+-        g.lx = (SHORT)((seq_key(VK_RIGHT) - seq_key(VK_LEFT)) * 32767);
+-        g.ly = (SHORT)((seq_key(VK_UP) - seq_key(VK_DOWN)) * 32767);
+-        if (memcmp(&g, &g_xs[0].st.pad, sizeof g)) { g_xs[0].st.pad = g; g_xs[0].st.packet++; }
+-        g_xs[0].connected = 1;
++        uint32_t b = 0; int lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
++        int have = rl_pad_state_id(slot, &b, &lx, &ly, &rx, &ry, &lt, &rt);   /* /dev/shm/ssbu_pads.bin or v2 single pad */
++        if (have) {
++            g.buttons = (WORD)b;
++            g.lx = (SHORT)lx; g.ly = (SHORT)ly; g.rx = (SHORT)rx; g.ry = (SHORT)ry;
++            g.lt = (BYTE)(lt & 0xff); g.rt = (BYTE)(rt & 0xff);
++        } else if (slot == 0) {                            /* no pads block yet: the input sequence walks the menus */
++            for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) if (seq_key(m[i].vk)) g.buttons |= m[i].x;
++            g.lt = seq_key('A') ? 255 : 0;
++            g.rt = seq_key('S') ? 255 : 0;
++            g.lx = (SHORT)((seq_key(VK_RIGHT) - seq_key(VK_LEFT)) * 32767);
++            g.ly = (SHORT)((seq_key(VK_UP) - seq_key(VK_DOWN)) * 32767);
++        }
++        if (memcmp(&g, &g_xs[slot].st.pad, sizeof g)) { g_xs[slot].st.pad = g; g_xs[slot].st.packet++; }
++        g_xs[slot].connected = from_ctl ? rl_pad_connected(slot) : 1;   /* the block can unplug a pad: the game then sees a join event */
+     }
+     if (!g_xs[slot].connected) return 1167;                   /* ERROR_DEVICE_NOT_CONNECTED */
+     *out = g_xs[slot].st;
+@@ -463,10 +490,12 @@ static void hid_setup(void) {
+     if (g_hid_ready) return;
+     g_hid_ready = 1;
+     { void r1_init(void); r1_init(); }                       /* R1 (r1_state.c): nothing without SSBU_R1 */
+-    if (getenv("SSBU_XINPUT_SYNTH")) {
++    if (getenv("SSBU_XINPUT_SYNTH") || getenv("SSBU_PAD_FROM_CTL")) {
+         g_x_synth = 1;
+         x_get_state = synth_get_state; x_set_state = synth_set_state; x_get_caps = synth_get_caps;
+-        printf("nn::hid: SYNTHETIC XInput pad on slot 0, driven by the input sequence (test aid; the sequence's keyboard path is off)\n");
++        printf("nn::hid: SYNTHETIC XInput %s, driven by %s (test aid; the sequence's keyboard path is off)\n",
++               getenv("SSBU_PAD_FROM_CTL") ? "pads on slots 0/1" : "pad on slot 0",
++               getenv("SSBU_PAD_FROM_CTL") ? "the two-player pads block / control block v2" : "the input sequence");
+     }
+     static const char *const dlls[] = {"xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"};
+     for (int i = 0; i < 3 && !x_get_state; i++) {
+@@ -535,7 +564,11 @@ static int player_connected(uint32_t id) {
+     if (g_x_synth == 1 && id == 0) return x_present(g_source[id]);      /* synthetic pad run: player 1 exists only as that pad */
+     if (g_x_synth == 2 && id == 1) return x_present(g_source[id]);      /* self-test: player 2 is the test pad, whatever the keyboard player is */
+     if (id == 0 && scripted_run()) return 1;
++#ifdef SSBU_RB_NET
+     { int r1_net_on(void); if (id == 1 && r1_net_on()) return 1; }      /* R3 online rollback (SSBU_RB_NET): port 2 is the other game's player */
++#else
++    (void)id; /* unused when SSBU_RB_NET is off */
++#endif
+     if ((int)id == g_keyboard_player) return 1;
+     if (sdl_on()) return nnpad_present((int)id);
+     return x_present(g_source[id]);
+@@ -555,7 +588,10 @@ static int key_for(uint32_t id, int vk, int kbidx) {         /* vk = the fixed k
+     if (id == 0) down = scripted(vk) || script_key(vk) || seq_key(vk);
+     /* U1 (menu.cpp): while the settings menu is open the real keyboard is its own */
+     if (!down && (int)id == g_keyboard_player && !menu_input_blocked()) {
+-        int real = sdl_on() ? nnpad_kb_vk(kbidx) : vk;
++        /* the keyboard's own [keyboard] layout (controllers.ini: L/M/I/J = A/B/X/Y, WASD stick) also in
++         * SSBU_PAD_FROM_CTL runs, where the pad comes from the pads block but the keys stay the user's */
++        int own_layout = sdl_on() || (g_x_synth == 1 && id == 0 && !scripted_run() && getenv("SSBU_PAD_FROM_CTL"));
++        int real = own_layout ? nnpad_kb_vk(kbidx) : vk;
+         down = real && keyboard_ours() && (GetAsyncKeyState(real) & 0x8000) != 0;
+         if (!down && g_test_vk && real == g_test_vk) down = 1;      /* U1 test only (nnhid_test_key) */
+     }
+@@ -583,6 +619,7 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
+     memset((void *)(uintptr_t)out, 0, size);
+     wr64(out, (uint64_t)InterlockedIncrement64(&g_sampling));
+     if (id > 7 || !kind) return;                              /* the other styles are never filled */
++    if (id == 0 && kind == 1) rl_publish_poll();              /* v2 status/hash once per game frame, on the game thread */
+     unsigned trig_l = 0, trig_r = 0;
+     static long long l1_ticks;                               /* L1: fight-frame ticks seen at player 1's polls (SSBU_L1 report) */
+     int r1_on(void), r1_poll(int ticks); void r1_pad(uint64_t *b, int *lx, int *ly, int *rx, int *ry);    /* R1 (r1_state.c, SSBU_R1 only) */
+@@ -590,6 +627,18 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
+                    if (r1_on() && r1_poll(mark_seen("fight") ? nt : 0)) nt = 0;                  /* R1 re-run: the sequence waits, the recorded values are given (R1 run-ahead: the speculative poll) */
+                    fight_shot_poll(nt); if (mark_seen("fight")) l1_ticks += nt;
+                    for (int n = nt; n > 0; n--) seq_tick(); }     /* S11: 1 per poll; SSBU_DETERMINISTIC in a fight: per fight frame (fighter_sdk\fighter_host.c) */
++    {   static unsigned dbgn[8];
++        static int dbg = -1;
++        if (dbg < 0) dbg = getenv("SSBU_RL_INPUT_DEBUG") != 0;
++        if (dbg && (dbgn[id]++ % 30) == 0) {
++            NnPadState q; int got = sdl_on() ? nnpad_get((int)id, &q) : 0;
++            printf("input dbg: poll id=%u kind=%d conn=%d styles=%x dl=%d menu=%d got=%d b=%llx lx=%d ly=%d\n",
++                   (unsigned)id, kind, player_connected(id), g_supported_styles,
++                   devices_live(), menu_input_blocked(), got,
++                   got ? (unsigned long long)q.buttons : 0ull, got ? q.lx : 0, got ? q.ly : 0);
++            fflush(stdout);
++        }
++    }
+     if (!player_connected(id)) return;
+     static const struct { int vk, bit; } map[] = {
+         {'Z', BTN_A}, {'X', BTN_B}, {'C', BTN_X}, {'V', BTN_Y}, {'Q', BTN_L}, {'E', BTN_R}, {'A', BTN_ZL}, {'S', BTN_ZR},
+@@ -598,7 +647,10 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
+     };
+     uint64_t buttons = 0;
+     int lx = 0, ly = 0, rx = 0, ry = 0, wired = 1;
+-    if (!(g_x_synth == 1 && id == 0) && !(g_x_synth == 2 && id == 1) &&
++    /* the keyboard is merged into the synthetic player-1 pad too (SSBU_PAD_FROM_CTL without a script:
++     * the pads block drives the stick/buttons, the user still needs the keys to walk the menus) */
++    int kb_synth_p1 = g_x_synth == 1 && id == 0 && !scripted_run() && getenv("SSBU_PAD_FROM_CTL");
++    if ((!(g_x_synth == 1 && id == 0) || kb_synth_p1) && !(g_x_synth == 2 && id == 1) &&
+         ((int)id == g_keyboard_player || (id == 0 && scripted_run()))) {    /* keyboard, and the test scripts on player 1 */
+         for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) if (key_for(id, map[i].vk, map[i].bit)) buttons |= 1ull << map[i].bit;
+         lx = (key_for(id, VK_RIGHT, 18) - key_for(id, VK_LEFT, 16)) * STICK_MAX;
+@@ -616,6 +668,9 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
+                 if (ps.rx || ps.ry || !rx) { rx = ps.rx; ry = ps.ry; }
+                 if (kind == 2 && ps.gc) { trig_l = (unsigned)ps.trig_l; trig_r = (unsigned)ps.trig_r; }
+             }
++        } else if (id == 0 && getenv("SSBU_RL_INPUT_DEBUG")) {
++            static int d3;
++            if ((d3++ % 60) == 0) { printf("input dbg: id0 nnpad_get failed\n"); fflush(stdout); }
+         }
+     } else if (x_present(slot) && devices_live() && !menu_input_blocked()) {
+         const XGamepad *g = &g_x[slot].st.pad;
+@@ -636,7 +691,9 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
+     }
+     if (id == 0) record_or_replay(&buttons, &lx, &ly);
+     if (id == 0 && r1_on()) r1_pad(&buttons, &lx, &ly, &rx, &ry);
++#ifdef SSBU_RB_NET
+     if (id == 1 && r1_on()) { void r1_pad_id(int id, uint64_t *b, int *lx, int *ly, int *rx, int *ry); r1_pad_id(1, &buttons, &lx, &ly, &rx, &ry); }      /* R3: port 2 in an online rollback match */
++#endif
+     if (lx < -STICK_MAX / 2) buttons |= 1ull << BTN_SL_LEFT;
+     if (lx > STICK_MAX / 2) buttons |= 1ull << BTN_SL_RIGHT;
+     if (ly > STICK_MAX / 2) buttons |= 1ull << BTN_SL_UP;
+@@ -654,6 +711,15 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
+     wr32(out + 0x1c, (uint32_t)ry);
+     wr32(out + 0x20, wired ? 3 : 1);                          /* NpadAttribute: bit 0 connected, bit 1 wired */
+     if (kind == 2) { wr32(out + 0x24, trig_l); wr32(out + 0x28, trig_r); }
++    {   static unsigned outn[8];
++        static int dbg = -1;
++        if (dbg < 0) dbg = getenv("SSBU_RL_INPUT_DEBUG") != 0;
++        if (dbg && (buttons || lx || ly || rx || ry) && (outn[id]++ % 15) == 0) {
++            printf("input dbg: out id=%u kind=%d b=%llx lx=%d ly=%d rx=%d ry=%d\n",
++                   (unsigned)id, kind, (unsigned long long)buttons, lx, ly, rx, ry);
++            fflush(stdout);
++        }
++    }
+ }
+ 
+ /* Our own menus and the on-screen keyboard (osk.c): the buttons of EVERY connected pad together, in the Npad bit order
+diff --git a/runtime/nnsdk.c b/runtime/nnsdk.c
+index cf87458..b062982 100644
+--- a/runtime/nnsdk.c
++++ b/runtime/nnsdk.c
+@@ -47,13 +47,59 @@ int host_fixed_clock(uint64_t lr) {
+         (unsigned long long)GA(0x7100047d20ULL), (unsigned long long)GA(0x7100138534ULL), (unsigned long long)GA(0x710366d1f0ULL), (unsigned long long)GA(0x710366d388ULL)); }
+     return on && (lr == GA(0x7100047d20ULL) || lr == GA(0x7100138534ULL) || lr == GA(0x710366d1f0ULL) || lr == GA(0x710366d388ULL));
+ }
+-static void os_GetSystemTick(Ctx *c) {
++static uint64_t real_system_tick(void) {
+     LARGE_INTEGER now, freq;
+-    host_clock_caller("GetSystemTick", c->x[30]);
+-    if (host_fixed_clock(c->x[30])) { RET(0x123456789ULL); return; }
+     QueryPerformanceCounter(&now);
+     QueryPerformanceFrequency(&freq);
+-    RET((uint64_t)((double)now.QuadPart * (double)TICK_HZ / (double)freq.QuadPart));
++    return (uint64_t)((double)now.QuadPart * (double)TICK_HZ / (double)freq.QuadPart);
++}
++/* ---- fixed frame clock (SSBU_FIXED_CLOCK; default with SSBU_FIXED_SEED/SSBU_SPEED) ----
++ * The game turns nn::os::GetSystemTick deltas into frame time, and its AI, reaction frames,
++ * animation scripts and timers follow that time.  The host wall clock makes those deltas
++ * jitter (and, under SSBU_SPEED, shrink by the speed factor), so two launches of the same
++ * match diverge.  With this clock the guest sees exactly TICK_HZ/60 per presented frame:
++ * one game step is always 1/60 s, at any presentation speed.  Host pacing in display.c
++ * keeps using QueryPerformanceCounter directly and is not affected.
++ * SSBU_FIXED_CLOCK=0 forces the real clock; SSBU_FIXED_CLOCK=1 forces this one on. */
++static uint64_t g_frame_clock, g_frame_seconds, g_frame_clock_sub;
++static int g_frame_clock_on = -1, g_frame_clock_started;
++int frame_clock_enabled(void) {
++    if (g_frame_clock_on < 0) {
++        const char *e = getenv("SSBU_FIXED_CLOCK");
++        if (e && *e) g_frame_clock_on = atoi(e) != 0;
++        else g_frame_clock_on = getenv("SSBU_FIXED_SEED") != NULL || getenv("SSBU_SPEED") != NULL;
++        if (g_frame_clock_on) printf("fixed clock: the game clock advances 1/60 s per presented frame (SSBU_FIXED_CLOCK; default with SSBU_FIXED_SEED/SSBU_SPEED)\n");
++        fflush(stdout);
++    }
++    return g_frame_clock_on;
++}
++static void frame_clock_start(void) {             /* fixed origin: the same absolute tick in every launch and at every speed */
++    if (g_frame_clock_started) return;
++    g_frame_clock = 1000ull * TICK_HZ;            /* 1000 s after the virtual epoch */
++    g_frame_clock_sub = 0; g_frame_seconds = 0;
++    g_frame_clock_started = 1;
++}
++uint64_t frame_clock_tick(void) {
++    if (!frame_clock_enabled()) return real_system_tick();
++    frame_clock_start();
++    return g_frame_clock;
++}
++void frame_clock_advance(void) {
++    if (!frame_clock_enabled()) return;
++    frame_clock_start();
++    g_frame_clock += TICK_HZ / 60;
++    if (++g_frame_clock_sub >= 60) { g_frame_clock_sub = 0; g_frame_seconds++; }
++}
++uint64_t frame_clock_seconds(void) { return g_frame_seconds; }
++void frame_clock_rebase(void) {                     /* a match starts with the same absolute clock in every launch and at every speed */
++    if (!frame_clock_enabled()) return;
++    g_frame_clock = 1000ull * TICK_HZ;
++    g_frame_clock_sub = 0; g_frame_seconds = 0; g_frame_clock_started = 1;
++}
++static void os_GetSystemTick(Ctx *c) {
++    host_clock_caller("GetSystemTick", c->x[30]);
++    if (host_fixed_clock(c->x[30])) { RET(0x123456789ULL); return; }
++    RET(frame_clock_tick());
+ }
+ static void os_GetSystemTickFrequency(Ctx *c) { RET(TICK_HZ); }
+ 
+diff --git a/runtime/nntime.c b/runtime/nntime.c
+index d62e822..3188207 100644
+--- a/runtime/nntime.c
++++ b/runtime/nntime.c
+@@ -41,7 +41,14 @@ static void read_calendar(uint64_t in, struct tm *t) {
+ 
+ void host_clock_caller(const char *what, uint64_t lr);       /* nnsdk.c: SSBU_TICK_CALLERS */
+ int host_fixed_clock(uint64_t lr);                            /* nnsdk.c: SSBU_FIXED_SEED */
+-static void time_GetCurrentTime(Ctx *c) { host_clock_caller("GetCurrentTime", c->x[30]); wr64(A0, host_fixed_clock(c->x[30]) ? 1700000000ULL : (uint64_t)now_posix()); RET(0); }
++int frame_clock_enabled(void); uint64_t frame_clock_seconds(void);   /* nnsdk.c: SSBU_FIXED_CLOCK */
++uint64_t frame_clock_tick(void);                                      /* nnsdk.c: fixed clock in 19.2 MHz ticks */
++static void time_GetCurrentTime(Ctx *c) {
++    host_clock_caller("GetCurrentTime", c->x[30]);
++    if (host_fixed_clock(c->x[30])) { wr64(A0, 1700000000ULL); RET(0); return; }
++    if (frame_clock_enabled()) { wr64(A0, 1700000000ULL + frame_clock_seconds()); RET(0); return; }
++    wr64(A0, (uint64_t)now_posix()); RET(0);
++}
+ /* ------------------------------------------------------------------------------------------------------------------
+  * Time zone rule (close4, 2026-10-09).
+  * On the console: [sdk 0x391820] ToCalendarTime(out, info, posix) = ITimeZoneService slot +0x60 (ToCalendarTimeWithMyRule),
+@@ -555,6 +562,12 @@ static void time_CalendarGreater(Ctx *c) {                /* operator>(const Cal
+     RET(0);
+ }
+ static void time_SteadyNow(Ctx *c) {                      /* nanoseconds on a monotonic clock */
++    if (frame_clock_enabled()) {                          /* the same fixed clock as GetSystemTick: one game
++                                                           * step is 1/60 s, so timers built on the steady
++                                                           * clock do not change with SSBU_SPEED either */
++        RET(frame_clock_tick() * 1000ull / 19200ull);
++        return;
++    }
+     LARGE_INTEGER now, freq;
+     QueryPerformanceCounter(&now);
+     QueryPerformanceFrequency(&freq);
+@@ -587,7 +600,8 @@ static void steady_now(int64_t *seconds, uint8_t id[16]) {
+         ready = 2;
+     }
+     while (ready != 2) SwitchToThread();
+-    *seconds = (int64_t)(GetTickCount64() / 1000);
++    *seconds = frame_clock_enabled() ? (int64_t)(frame_clock_tick() / 19200000ull)
++                                     : (int64_t)(GetTickCount64() / 1000);
+     memcpy(id, source, 16);
+ }
+ #ifdef _WIN32
+diff --git a/runtime/plat_posix.c b/runtime/plat_posix.c
+index 44d8455..071acc6 100644
+--- a/runtime/plat_posix.c
++++ b/runtime/plat_posix.c
+@@ -1039,6 +1039,23 @@ static DWORD prot_from_maps(const char *perm) {
+ }
+ /* Memory from VirtualAlloc answers with its allocation base, state and protection as on Windows; any other mapping (the exe,
+  * libraries, malloc, stacks) is one committed MEM_PRIVATE region with its real protection (Windows: MEM_IMAGE / MEM_MAPPED). */
++/* PROCMAP_QUERY (Linux 6.11+, uapi linux/fs.h).  The kernel supports it but the installed linux-libc-dev headers can be older,
++ * which silently compiled the fast path below out and left the text parse of /proc/self/maps: 17 % of the game thread in a
++ * 2-fighter match (perf, 2026-11-23).  Define it here when the headers lack it; a kernel without the ioctl answers ENOTTY and
++ * the text path is used as before. */
++#ifndef PROCMAP_QUERY
++#define PROCFS_IOCTL_MAGIC 'f'
++struct procmap_query {
++    uint64_t size, query_flags, query_addr, vma_start, vma_end, vma_flags, vma_page_size, vma_offset, inode;
++    uint32_t dev_major, dev_minor, vma_name_size, build_id_size;
++    uint64_t vma_name_addr, build_id_addr;
++};
++#define PROCMAP_QUERY _IOWR(PROCFS_IOCTL_MAGIC, 17, struct procmap_query)
++#define PROCMAP_QUERY_VMA_READABLE 0x01
++#define PROCMAP_QUERY_VMA_WRITABLE 0x02
++#define PROCMAP_QUERY_VMA_EXECUTABLE 0x04
++#define PROCMAP_QUERY_COVERING_OR_NEXT_VMA 0x10
++#endif
+ SIZE_T VirtualQuery(LPCVOID addr, MEMORY_BASIC_INFORMATION *mi, SIZE_T len) {
+     if (len < sizeof *mi) return 0;
+     uintptr_t a = (uintptr_t)addr & ~(uintptr_t)(PAGE - 1);
+diff --git a/runtime/r1_state.c b/runtime/r1_state.c
+index 7cc54e1..ea81b22 100644
+--- a/runtime/r1_state.c
++++ b/runtime/r1_state.c
+@@ -1812,7 +1812,9 @@ static void ra_report(void) {
+     if (rgs_wanted()) rgs_report();
+ }
+ #include "r1_ring.c"                                  /* R2: the snapshot ring (rollback) */
++#ifdef SSBU_RB_NET
+ #include "rb_rollback.c"                              /* R3: online rollback on the ring (SSBU_RB_NET) */
++#endif
+ static void ra_init(void) {
+     g_ra = 1;
+     if (getenv("SSBU_RUNAHEAD_PARK_MS")) g_ra_park_ms = atof(getenv("SSBU_RUNAHEAD_PARK_MS"));
+@@ -1913,8 +1915,9 @@ int r1_poll(int ticks) {
+ }
+ /* nnhid.c, player 1's values just before they are written: recorded in the first pass, replaced in the re-run */
+ /* nnhid.c, port 2's values just before they are written (R3 online rollback only) */
+-void r1_pad_id(int id, uint64_t *b, int *lx, int *ly, int *rx, int *ry) { if (g_ra > 0 && rgs_wanted() && rbg_on()) rbg_pad(id, b, lx, ly, rx, ry); }
+-int r1_net_on(void) { return rbn_on() > 0; }
++/* SSBU_RB_NET (online rollback) is off in this build: provide stubs so the linker is happy */
++__attribute__((used)) void r1_pad_id(int id, uint64_t *b, int *lx, int *ly, int *rx, int *ry) { (void)id; (void)b; (void)lx; (void)ly; (void)rx; (void)ry; }
++__attribute__((used)) int r1_net_on(void) { return 0; }
+ void r1_pad(uint64_t *b, int *lx, int *ly, int *rx, int *ry) {
+     if (g_ra > 0 && rgs_wanted()) { rgs_pad(b, lx, ly, rx, ry); return; }      /* R2 simulation: recorded per pass, given again in its re-run */
+     if (g_ra > 0) {                                       /* run-ahead: the speculative pass gets player 1's last real values */
+diff --git a/tools/lifter/build.py b/tools/lifter/build.py
+index 5b3294b..7abde3e 100644
+--- a/tools/lifter/build.py
++++ b/tools/lifter/build.py
+@@ -37,6 +37,7 @@ CFLAGS = ['-c', '-O1', '-w', '-fno-strict-aliasing', '-I', HERE, '-I', GEN] + PL
+ HOST_SOURCES = ['hostrt.c', 'boot.c', 'nnsdk.c', 'libcxx.c', 'os_threads.c', 'nvn_stub.c', 'nvn_gl.c', 'nvn_vk.c', 'mx_translate.c', 'tex_decode.c', 'nnfs.c', 'clib.c', 'nntime.c', 'nnhid.c', 'nnpad_sdl.c', 'nnpad_gca.c', 'display.c', 'nnpl.c', 'nnfontll.c', 'nnmovie.c', 'nnmisc.c', 'nnaudio.c', 'nnro.c', 'nnmovie_mf.c', 'nniostream.c', 'nncxxrt.c', 'nncxxlib.c', 'nnlibc2.c',
+                 'sdklift_rt.c', 'nnsdk2.c', 'nnmii.c', 'nnapplet.c', 'nnalbum.c', 'nnnet.c', 'nnfsdir.c', 'nnunwind.c', 'nvn_sdk.c', 'nvn_c4.c', 'nvn_c5.c', 'hitch.c', 'gfx_options.c', 'debug_mode.c', 'r1_state.c',
+                 'loose_host.c', 'osk.c', 'nnldn.c', 'net_relay.c', 'rb_net.c']    # the new fighters' file layer (loose_files.c): off unless SSBU_CHARACTERS / SSBU_LOOSE_FILES is set
++# rb_rollback.c: online rollback (R3), Windows-only; off unless SSBU_RB_NET
+ # nnldn.c / net_relay.c: online play over the game's Local Wireless (plan/phases/N3_local_wireless_online.md), off unless SSBU_ONLINE
+ # (taken only when present: a tree without the online files, e.g. a public one before they are published, still links)
+ HOST_SOURCES[:] = [n for n in HOST_SOURCES if n not in ('nnldn.c', 'net_relay.c', 'rb_net.c') or os.path.exists(os.path.join(HERE, n))]   # rb_net.c: online rollback (R3), off unless SSBU_RB_NET

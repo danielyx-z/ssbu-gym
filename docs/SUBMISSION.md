@@ -31,7 +31,8 @@ my_submission/
 | `requires` | no | packages you import, for the host to check (`numpy`, `ssbu-gym` are always there) |
 
 Zip files may hold the files at the top level or inside one folder. Unsafe paths
-(`../x`) are refused. A submission may be at most 200 MB.
+(`../x`) are refused. A submission may be at most 200 MB unpacked and 5000 files (a zip that declares more
+is refused before it is unpacked).
 
 ## 2. The policy interface
 
@@ -116,9 +117,10 @@ Return a dict:
 A flat vector of 16 numbers (12 buttons, stick, cstick) is also accepted. Values
 are clipped to range. The action is held for the whole decision (2 frames).
 
-* **Shield** is `ZL` (or `L`/`R`), **attack** `A`, **special** `B`, **jump** `X`/`Y`.
+* **Shield** is `ZL` or `ZR` (checked on the game), **attack** `A`, **special** `B`, **jump** `X`/`Y`.
+  `L` and `R` are **grab** here, not shield.
 * `ZL` and `ZR` are sent as a full left trigger.
-* Do not press `PLUS`: it pauses the game.
+* `PLUS` is ignored (it would pause the game); the arena never sends it to the pad.
 
 ## 5. Limits and timing
 
@@ -127,8 +129,8 @@ event rules.
 
 | | |
 |---|---|
-| Decision budget | 250 ms per `act()`. A decision that is late is replaced by a neutral action and counted. |
-| Episode length | up to 1800 decisions (about 1 minute of game time) |
+| Decision budget | 250 ms per `act()`. A decision that is late is replaced by a neutral action and counted. More than 10% of an episode's decisions late is a fault (below). |
+| Episode length | 900 decisions (30 s of game time) by default (`ssbu-arena run --steps`; pinned in the tournament manifest) |
 | Size | 200 MB |
 | Dependencies | numpy and ssbu-gym are present. Anything else must be in your zip. `requires` is informational for now: nothing installs packages for you. |
 | Network and files | The tournament runs your policy in a separate sandboxed process (`ssbu_gym.sandbox`: Landlock + seccomp, Linux 6.7+). It can read only its own submission folder and Python's libraries; it cannot write files, open sockets, read `/dev/shm` or other processes' memory, or exec. Memory is capped (4 GB) and each call has a hard 10 s limit. Write your policy so it only reads files in its own submission folder. |
@@ -146,21 +148,41 @@ event rules.
   episode and each seed is played on both sides, so a policy that only works on
   one side or one seed gains nothing. (Against the CPU you are always player 1.)
   Your match score is the sum; the higher score wins.
-* An episode where your policy crashes is recorded with the error, and the
-  opponent is not credited for it.
+* **A policy fault ends the episode.** A fault is: `act()` or `reset()` raises, the sandbox process dies,
+  a call takes over 10 s, the action is invalid (wrong shape, NaN or infinite values), or more than 10% of
+  the episode's decisions are late. The episode is recorded with the error and who faulted, the opponent is
+  not credited (its score stays as it stood), and the faulting side loses 500 points (one stock), so
+  crashing on purpose never beats playing on. The next episode starts with a fresh policy process.
+* **A game failure is not your fault.** If the game dies or a reset is refused, the arena restarts the game
+  and replays the same episode (same seed, up to 2 times). An episode that still cannot be played is *void*:
+  not scored, and the whole result is marked `complete: false` and must not be used for ranking.
 * Playing against the CPU uses level 7 unless the event says otherwise.
 
 ## 7. Check it without a game
 
 ```bash
 pip install -e .                               # the ssbu-gym repo
-python -m ssbu_gym.submission my_submission    # or my_submission.zip
+ssbu-arena init my_submission                  # (to start) a folder that already runs
+ssbu-arena check my_submission                 # the check below + explanations of common mistakes
+ssbu-arena pack my_submission                  # check again, then my_submission-VERSION.zip to send in
+python -m ssbu_gym.submission my_submission    # the bare check (or my_submission.zip)
 ```
+
+`check` also reads your Python for the mistakes people actually make: importing a package that is not in the
+sandbox (torch...), using `state["opponent"]["dx"]` (the opponent's view: reversed sign), reading `stock`. `pack` builds a zip whose bytes
+depend only on your files (not on timestamps), so its sha256 identifies the entry. `ssbu_gym.helpers` (`Action`, `toward`,
+`offstage`...) and `ssbu_gym.nn` (run a torch-trained network with numpy) are optional helpers; `docs/QUICKSTART.md`
+and `docs/TRAINING.md` show both.
 
 It builds your policy from the manifest, runs 200 decisions on synthetic states
 (both sides, odd statuses), and checks: manifest, import, action shape, NaN,
 decision time, and that `reset()` restores the start. Exit code 0 means it
 passed. Passing does not mean it plays well, only that it will not fail to run.
+
+The check runs your policy **in the same sandbox as a match** (Landlock + seccomp, when the machine supports it;
+otherwise it warns, and `--no-sandbox` runs it inside the checking process: only for your own code), so a
+policy that writes a file, opens a socket or starts a process fails here too. `ssbu-arena validate` is the
+host's version: it refuses to run unsandboxed unless `--no-sandbox` is given.
 
 ## 8. Test on the game
 

@@ -97,29 +97,57 @@ _DENY_X86_64 = {
 }
 
 
+_SYS_FORK, _SYS_VFORK, _SYS_CLONE, _SYS_CLONE3 = 57, 58, 56, 435
+_CLONE_THREAD = 0x00010000
+
+
 def apply_seccomp() -> None:
+    """Deny-list filter: the syscalls in ``_DENY_X86_64`` and ``fork``/``vfork`` fail with EPERM; ``clone``
+    is allowed only for threads (CLONE_THREAD), and ``clone3`` answers ENOSYS so libc falls back to
+    ``clone``.  A policy can use threads (BLAS) but cannot start a process."""
     import platform
     if platform.machine() != "x86_64":
         raise RuntimeError("seccomp filter is written for x86-64")
-    BPF_LD, BPF_W, BPF_ABS, BPF_JMP, BPF_JEQ, BPF_K, BPF_RET = 0x00, 0x00, 0x20, 0x05, 0x10, 0x00, 0x06
+    BPF_LD, BPF_W, BPF_ABS, BPF_JMP, BPF_JEQ, BPF_JSET, BPF_K, BPF_RET = 0x00, 0x00, 0x20, 0x05, 0x10, 0x40, 0x00, 0x06
     AUDIT_ARCH_X86_64 = 0xC000003E
-    EPERM = 1
-    ALLOW, ERRNO = 0x7FFF0000, 0x00050000 | EPERM
-    prog = []
+    EPERM, ENOSYS = 1, 38
+    ALLOW, KILL = 0x7FFF0000, 0
+    errno = lambda e: 0x00050000 | e                              # noqa: E731
+    # (code, jump-if-true label, jump-if-false label, k); labels are resolved below
+    prog: list[tuple] = []
+    labels: dict[str, int] = {}
 
-    def ins(code, jt, jf, k):
-        prog.append(struct.pack("HBBI", code, jt, jf, k))
+    def ins(code, k, jt=None, jf=None):
+        prog.append((code, jt, jf, k))
 
-    ins(BPF_LD | BPF_W | BPF_ABS, 0, 0, 4)                       # arch
-    ins(BPF_JMP | BPF_JEQ | BPF_K, 1, 0, AUDIT_ARCH_X86_64)
-    ins(BPF_RET | BPF_K, 0, 0, 0)                                # wrong arch: kill
-    ins(BPF_LD | BPF_W | BPF_ABS, 0, 0, 0)                       # syscall number
-    nums = sorted(_DENY_X86_64.values())
-    for i, n in enumerate(nums):
-        ins(BPF_JMP | BPF_JEQ | BPF_K, len(nums) - i, 0, n)      # match -> jump to ERRNO
-    ins(BPF_RET | BPF_K, 0, 0, ALLOW)
-    ins(BPF_RET | BPF_K, 0, 0, ERRNO)
-    blob = b"".join(prog)
+    def label(name):
+        labels[name] = len(prog)
+
+    ins(BPF_LD | BPF_W | BPF_ABS, 4)                              # arch
+    ins(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, "arch_ok", "kill")
+    label("kill")
+    ins(BPF_RET | BPF_K, KILL)
+    label("arch_ok")
+    ins(BPF_LD | BPF_W | BPF_ABS, 0)                              # syscall number
+    for n in sorted(set(_DENY_X86_64.values()) | {_SYS_FORK, _SYS_VFORK}):
+        ins(BPF_JMP | BPF_JEQ | BPF_K, n, "eperm", None)
+    ins(BPF_JMP | BPF_JEQ | BPF_K, _SYS_CLONE3, "enosys", None)
+    ins(BPF_JMP | BPF_JEQ | BPF_K, _SYS_CLONE, "clone", None)
+    ins(BPF_RET | BPF_K, ALLOW)
+    label("clone")
+    ins(BPF_LD | BPF_W | BPF_ABS, 16)                             # clone flags (low 32 bits of arg 0)
+    ins(BPF_JMP | BPF_JSET | BPF_K, _CLONE_THREAD, "allow", "eperm")
+    label("allow")
+    ins(BPF_RET | BPF_K, ALLOW)
+    label("eperm")
+    ins(BPF_RET | BPF_K, errno(EPERM))
+    label("enosys")
+    ins(BPF_RET | BPF_K, errno(ENOSYS))
+    blob = b""
+    for i, (code, jt, jf, k) in enumerate(prog):
+        t = 0 if jt is None else labels[jt] - i - 1
+        f = 0 if jf is None else labels[jf] - i - 1
+        blob += struct.pack("HBBI", code, t, f, k)
     buf = ctypes.create_string_buffer(blob, len(blob))
     fprog = struct.pack("HxxxxxxQ", len(prog), ctypes.addressof(buf))
     fbuf = ctypes.create_string_buffer(fprog, len(fprog))

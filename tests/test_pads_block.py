@@ -17,6 +17,19 @@ class PadsBlockTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.path = os.path.join(self.tmp.name, "pads.bin")
 
+    def test_a_corrupt_leftover_file_is_reinitialised_not_fatal(self):
+        # regression: junk in /dev/shm/ssbu_pads.bin made every launch fail with "not an SSBP pads block"
+        for junk in (os.urandom(200), b"junk\n", b"", os.urandom(SIZE), b"SSBP" + b"\xff" * 8):
+            with self.subTest(size=len(junk)):
+                open(self.path, "wb").write(junk)
+                with PadsBlock(self.path) as pads:
+                    pads.set(0, stick=(1.0, 0.0))
+                    pads.write()
+                data = open(self.path, "rb").read()
+                self.assertEqual(data[:4], MAGIC)
+                self.assertEqual(struct.unpack_from("<I", data, 4)[0], 1)
+                self.assertEqual(struct.unpack_from("<h", data, HEADER + 4)[0], 32767)
+
     def test_create_layout_and_write(self):
         with PadsBlock(self.path) as pads:
             pads.set(0, stick=(1.0, 0.0), buttons=["A"])

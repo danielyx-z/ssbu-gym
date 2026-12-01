@@ -1,0 +1,208 @@
+# Tournament readiness: ssbu-gym
+
+End-to-end test pass of 2026-11-30 (Linux 7.0.0, Landlock ABI 8, Python 3.12.3, numpy 2.5.5, gymnasium 1.4.0,
+real game from `ssbu-recomp`, speed 4). Statuses: **PASS** = worked as documented, **FIXED** = was broken, fixed in
+this pass with a regression test, **FAIL** = still broken, **NOT RUN** = could not be verified (reason given).
+
+**Verdict: not ready to host as-is; close for a local event.** The sandbox and the match runner are now sound against hostile
+submissions (two critical holes were found and fixed). What still stands between this and a fair tournament is
+reproducibility (episodes against the CPU and even policy-vs-policy are not bit-for-bit repeatable), the slow and
+sometimes failing first menu walk after another job used the game, and the hosted runner that does not exist yet.
+See section 3 and 5.
+
+## 1. Checklist
+
+### Static / no game
+
+| Area | Test | Result | Evidence |
+|---|---|---|---|
+| Install | clean venv, `pip install -e ".[dev]"` exactly as in the README | PASS | `/tmp/ssbu_gym_venv`; `ssbu-arena`, `ssbu-view` and 7 other console scripts present |
+| Unit tests | `pytest`, game not running | PASS | 233 passed, 29 skipped (live tests, need `SSBU_LIVE=1`); was 203 + 27 before this pass |
+| Validate | `python -m ssbu_gym.submission examples/dk_bc` and `starter` | PASS | `OK`, mean 0.4 ms (README says "well under a millisecond") |
+| CLI | `ssbu-arena validate`, `doctor`, `manifest write/check` | PASS | doctor: "ready". `manifest write` now refuses a dirty `runtime/` (`--allow-dirty`): `runtime/` is dirty right now, so no manifest can be pinned until it is committed |
+| CLI | `--help` of every entry point | PASS, 1 nit | `ssbu-gym-wait-live --help` crashes (it takes a bare timeout number); not used by the tournament |
+| Docs | commands in README / SUBMISSION / ENVIRONMENT | FIXED | see "Docs" below |
+
+### Sandbox and hostile submissions (no game; every row is a test in `tests/test_hardening.py` unless noted)
+
+| Attack | Result | Evidence |
+|---|---|---|
+| **`ssbu-arena validate` and `run` (which validates first) imported and executed the submission in the host process, unsandboxed** | **FIXED, critical** | Import-time code wrote a file from the arena process. `submission.validate()` now runs the policy in the sandbox (`sandbox=None` auto / `True` required / `False` own code); `ssbu-arena` refuses to run unsandboxed unless `--no-sandbox` |
+| **Policy writes a partial reply line (no newline) and sleeps: host `readline()` blocked forever, ignoring the 10 s limit** (the protocol pipe is an open fd inside the policy) | **FIXED, critical** | PoC hung the host past 40 s. `_read` now uses raw non-blocking reads: times out at the call limit, kills the worker |
+| Reply flood (200 MB JSON line) | FIXED | capped at 1 MB, worker killed |
+| Forged / malformed JSON on the protocol fd | FIXED | `SandboxError: malformed reply` |
+| Policy that prints more than 64 KB (a normal debug `print` per decision): stderr pipe filled, policy hung, killed as "unresponsive" | FIXED | stderr drained into a small ring buffer; 50 decisions x 40 KB now fine |
+| `fork` / `vfork` / process `clone` (fork bomb) | FIXED | seccomp denies them; thread clones stay allowed (numpy/BLAS works; `dk_bc` still passes) |
+| Zip bomb | FIXED | declared size and entry count (200 MB, 5000 files) checked before unpacking |
+| Policy process dies or is killed: every later episode failed | FIXED | `SandboxedPolicy.reset()` starts a fresh worker; live: episode 2 of every bomb match ran on a new process |
+| Network (`connect`), read `/etc/passwd`, `~/.ssh`, `/dev/shm/ssbu_*`, repo files, `/proc/1/environ`, `/proc/*/mem`; write anywhere; `exec`; signal another process; `setpriority` | PASS | all EPERM (`/tmp/adv/*`, `tests/test_sandbox.py`) |
+| 10 GB allocation | PASS | `MemoryError` inside the worker (4 GB address-space limit), host unaffected |
+| Infinite loop in `act()` | PASS | killed after 10 s; `validate` gives up after 5 s |
+| `os._exit` in `act()`, exception in `__init__` / `act()` | PASS | clear message |
+| Slow `act()` (0.4 s) | FIXED | `validate` failed after 160 s; now stops after 5 slow decisions (1 s). In a match it is a late decision (neutral action) and **more than 10% of the episode late is now a fault** (a policy at 9 s per decision used to cost the host hours) |
+| NaN / inf in `buttons` | **FIXED** | NaN cast to int8 garbage that reads as *pressed*, PLUS included (PLUS pauses the game). Now an invalid action = fault |
+| Wrong action shape; out-of-range values | PASS | wrong shape is a fault; values are clipped to range |
+| PLUS pressed | FIXED | removed before the pad (documented). Live: policy holding PLUS did not pause or wedge the game |
+
+### Live environment (real game, `Game.make_env` / `Game.make_duel`)
+
+| Area | Test | Result | Evidence |
+|---|---|---|---|
+| Gym API | `reset` / `step` shapes, dtypes, spaces, `info` keys, truncation | PASS | obs `(112,) float32` in `observation_space`; 5-tuple types right; truncates at exactly `max_steps` with `end_reason="max_steps"`. `Game.make_env()` did not exist (docstring only): **added** |
+| Gym API | `gymnasium.utils.env_checker.check_env` | FAIL | "Deterministic step observations are not equivalent for the same seed and action": see determinism |
+| Obs correctness | `obs[0:56]` ego, `obs[56:112]` opponent vs raw snapshot | PASS | x and damage equal to 1e-3; both seats: ego-first (`self.x == obs[0]`, `opponent.x == obs[56]`) |
+| Lockstep | every step advances exactly 2 game frames | PASS | 120 + 35 episodes x 60 steps + 900-step episode: all deltas exactly 2; 900 steps = 1800 frames |
+| Episode length | `max_steps=900` | PASS | 900 steps, 1800 frames, 10 s wall time (about 90 decisions per second) |
+| Reset soak | 35 episodes in a row, no hang or desync | PASS | 1.0 s per 60-step episode, all `at_spawn`, `policy.reset` called 35x |
+| Leaks | fds / RSS over the soak | **FIXED** | +1 fd per episode (`SSBUGymEnv.close()` never closed the lockstep `ResetClient`); after the fix 9 -> 9 fds over 5 episodes, both `make_duel` and `make_env`. Python RSS +2 MB, game RSS +12 MB over 35 episodes |
+| Reset seed | `reset(seed=k)` reaches the game's RNG | **FIXED** | `reset(seed)` was ignored in lockstep (the seed given to `enable_lockstep` was always used): every episode of a match ran on one RNG stream, so "each seed on both sides" meant nothing. Test: `tests/test_hardening.py::ResetSeedTest` |
+| Determinism vs CPU | same seed, same first obs / trajectory | **FAIL** | the CPU keeps its own state across rematches (first obs of the same seed differs only in the CPU: status 17 / 478 / 3, stick, `action_frame`). Ego side is identical. Runtime-side issue (see section 2, issue 1) |
+| Determinism, policy vs policy | same seed, same trajectory (3 runs each) | **FAIL** | first state already differs by ~4e-6 in x (-35.999996 vs -35.999992); `dk_bc` vs `starter` diverges from step 4 (scores 17.1/10.1 vs other runs); two scripted pattern policies also differ; replaying after an unrelated episode differs. Magnitude over time not measured: `diag3.py` was queued but the game lock never came free (see section 6) |
+| Actions, both seats | stick L/R, A, B, X, Y, ZL, ZR, cstick, DPAD_L, MINUS, PLUS | PASS | seat 0 and seat 1: stick +-38..44 units in 12 decisions, jab = `attack`, B = `special_n`, X/Y = `jump`, ZL/ZR = `shield`, cstick = `smash`, DPAD_L = `taunt`; the idle opponent stays `idle`; PLUS leaves the game running (24 frames in 12 steps) |
+| Actions: docs wrong | `L` / `R` | FIXED (docs) | L and R are **grab**, not shield (docs said "ZL or L/R"). Docs corrected |
+| Seats | pad 0 moves only fighter 1, pad 1 only fighter 2 | PASS | `live_duel`: policy-vs-policy through the CLI, both fighters move in all 4 episodes (position range 70-130 units each) |
+| POV | each side sees itself first (`self.x == obs[0]`, `opponent.x == obs[56]`, `side`) | PASS | both seats (`live_duel.py`) |
+| POV | a policy that chases the opponent closes the distance from both seats | NOT RUN | my first test used `opponent["dx"]` (which is that fighter's own "opponent minus self", i.e. the wrong sign: the chaser ran away from both seats), the corrected `live_pov.py` never got the lock. Gotcha for contestants: use `state["self"]["dx"]` |
+| Accounting | `ScoreKeeper` vs independent tally from raw snapshots, 600 steps of brawling | PASS | dealt 59.3 / 64.3, 1 KO and 1 death each, exactly equal to the independent count; zero-sum |
+| Accounting | a self-destruct is one death, credited as a KO to the other side | PASS | died at step 64: deaths 1, KOs 1, score -501.2 / +501.2 (1.2 damage was taken just before the death and is counted as damage dealt by the opponent: damage from any source counts) |
+| Reset after a death | fighters back at spawn, scores zeroed | PASS | x = +-36 |
+| Late decision | a slow policy gets a neutral action, counted | PASS | existing live test passed; arena `late` column; bomb_slow match |
+| Existing live suite `tests/test_live_game.py` | `SSBU_LIVE=1 pytest -x` | PARTIAL | 10 passed (the SoloLiveTest tests before the one I added), then stopped on my own wrongly written CPU-seed test (since replaced by `test_our_fighter_starts_every_episode_in_the_same_state`, not re-run). The remaining solo tests, `TwoPlayerLiveTest`, projectile and ranged-CPU classes, and my new live tests `make_env` and "policy fault leaves the game usable" were **not run** |
+
+### Arena CLI and match runner (real game)
+
+| Area | Test | Result | Evidence |
+|---|---|---|---|
+| vs CPU | `ssbu-arena run examples/starter --opponent cpu:3 --episodes 2` (also from a `.zip`) | PASS | scores printed, `--out` JSON written |
+| Policy vs policy | `dk_bc` vs `starter`, 4 episodes | PASS | sides alternate (1, 2, 1, 2), seeds 3, 3, 4, 4, zero-sum, no late decisions; both pads act |
+| Mirror | same submission both sides | PASS | runs; (starter vs starter showed no damage in 150 steps: both rush into each other) |
+| Scoring formula | `dealt - taken + 500 x (kos - deaths)` | PASS | matches `docs/SUBMISSION.md` and `duel.Score`; the faulting side additionally loses 500 (new, documented) |
+| Results file | `--out` | FIXED | now `ssbu-arena-result-v1`: names, content hashes, seed, every episode with faults / late / replays, `complete`, `fatal`; written atomically, also for an aborted run. Exit codes 0 ok, 1 bad submission, 2 bad setup, 3 incomplete |
+| Hostile submissions, real matches | 9 bombs that pass `validate` and explode at step 60: raise, `os._exit`, infinite loop, NaN action, wrong shape, slow (0.35 s), 10 GB alloc, 50 MB reply, PLUS | PASS | every one: fault recorded against the right competitor, 500 point penalty, opponent not credited, episode 2 played on a fresh policy process, match `complete: true`, arena exit 0, game untouched. Hang: killed after 10 s. Slow: fault after 13 late decisions |
+| Fault in the other competitor | `dk_bc` vs a bomb as player 2 | PASS | `POLICY FAULT (B): player 2's policy: ...`; A is not blamed or credited |
+| Game / infrastructure failure | game cannot start: episodes become `void`, replayed twice with a game restart, match stops after 3 void episodes in a row, `complete: false`, exit 3 | PASS (offline + live junk-pads case) | `tests/test_hardening.py::MatchFailureTest`; live: junk `ssbu_pads.bin` produced 3 void episodes and rc 3, not a traceback |
+| Bad spec | `--opponent cpu:12`, `cpu:3:`, `cpu:abc` | FIXED | used to loop through void episodes, now exit 2 with a message |
+
+### Robustness (real game)
+
+| Area | Test | Result | Evidence |
+|---|---|---|---|
+| Stale / corrupt `/dev/shm/ssbu_pads.bin` (crash during creation, another version) | launch with 200 random bytes in it | **FIXED** | every launch died with `not an SSBP pads block` and the arena could never recover. `PadsBlock.open` now re-initialises a bad file. `tests/test_pads_block.py` |
+| Stale `/dev/shm/ssbu_state.bin` | junk file before launch | PASS | `Game._spawn` unlinks it |
+| Leftover game from a previous run | killed arena, next run | NOT RUN | `robust.sh` R3; the lock was not available (`Game._spawn` kills any `ssbu_native` first, by design) |
+| Game killed mid-match | `pkill ssbu_native` during episode 2 | NOT RUN | `robust.sh` R2. The recovery path (void episode, game restart, replay, stop after 3) is covered offline and by the junk-pads case, but a real mid-episode game death was **not** observed. Note `Duel` waits up to `stall_grace` = 60 s for a frame before it declares the game dead |
+| Arena SIGKILLed mid-run, then a fresh run | | NOT RUN | `robust.sh` R3. Sandbox workers exit on stdin EOF (by construction, not observed live) |
+| Running the arena twice back to back | same command twice | PASS (launch) / NOT RUN (results) | every `arena_bombs.sh` / `arena_duel.sh` run relaunched the game 4 to 9 times in a row without trouble; identical results of two identical runs (`robust.sh` R4) not checked: issue 1 says they would not be bit-identical |
+| Menu-walk failure recovery | first launch after another job used the game | PASS, slow | attempt 1 timed out after 120 s ("menu walk did not reach the fight") in 2 of about 18 launches (both the first launch after another job had used the game), the retry succeeded in 27 s. Even with the save file restored. Costs 2 minutes each time |
+| Save-file drift | `SSBU_SAVE_BACKUP` | ADDED | opt-in restore of a known-good `system_data.bin` before each launch (same variable names as the ssbu-rl scripts) |
+
+### Docs
+
+| Item | Result |
+|---|---|
+| README install, `validate`, `doctor`, `run` | PASS (all run as written). README says the live test "takes about 1 minute": it takes several minutes (11 tests in 173 s before the first failure; the whole file was not completed) |
+| Episode length | FIXED: SUBMISSION.md said 1800 decisions, the arena and the manifest use 900 |
+| `L`/`R` button meaning | FIXED (grab, not shield) |
+| `Game.make_env()` in the `launch.py` docstring | FIXED (now exists, documented in ENVIRONMENT.md) |
+| Faults, penalty, void episodes, exit codes, sandboxed `validate` | ADDED to SUBMISSION.md and the README |
+
+## 2. Open issues, ranked
+
+1. **Reproducibility (high for a ranked tournament).** (a) Against the CPU the first state of an episode is
+   not a function of the seed: the CPU keeps its action state across the rematch (runtime). (b) Between two
+   policies two runs of the same seed also differ, starting from a ~4e-6 difference in the very first position and
+   (for `dk_bc` vs `starter`) a different trajectory from step 4; how large the divergence gets was not measured.
+   Possibly the leftover slide of the previous episode (`Duel._settle` accepts |dx| < 0.02), untested. The sums over many episodes are fair (both sides, same seeds, same conditions), but an exact replay or
+   "re-run to verify the result" will not match. Mitigation without touching the runtime: report with a
+   tolerance and rely on whole-match totals; real fix is in the runtime (reset all fighter and CPU state).
+2. **The first launch after another job used the game often fails the menu walk (medium).** Attempt 1 waits 120 s
+   before giving up; the retry works. With `SSBU_SAVE_BACKUP` set it is better but not gone. Set
+   `SSBU_MENU_TIMEOUT=60` to cut the cost (added 2026-12-01; default still 120 s because the right value depends on the host).
+3. **The CPU can start an episode mid-action, and nothing equalises the sides' starts against the CPU (medium).**
+   Same root cause as 1(a).
+4. **No hosted runner, no queue, no per-submission isolation of the game itself (high for hosting, not for a
+   local event).** See section 4.
+5. **Manifest pins nothing while `runtime/` is dirty (medium).** `manifest write` now refuses; commit the runtime
+   first.
+6. **`--no-sandbox` and the in-process `Policy` objects share state dicts (low).** Nested lists in `state` are shared
+   between the two players when not sandboxed; only matters for unsandboxed own-code runs.
+7. **Sandbox is a deny-list seccomp plus Landlock (low, known).** No defence against a kernel bug; run the arena as
+   an unprivileged user on a machine without secrets (already in `sandbox.py`'s docstring).
+8. ~~`ssbu-gym-wait-live --help` crashes~~ (fixed 2026-12-01); `stock` reads -1 (documented); damage from any source is credited as
+   "dealt" to the other player (documented behaviour of the formula).
+
+## 3. Exact commands to run a tournament
+
+```bash
+# once, on the host
+python3 -m venv ~/ssbu_gym_venv && . ~/ssbu_gym_venv/bin/activate
+pip install -e ssbu-gym                      # from the repo root
+export SSBU_RECOMP_DIR=$PWD/ssbu-recomp      # built from your own dump, rl-runtime branch, committed
+export SSBU_SAVE_BACKUP=/path/to/known_good/system_data.bin   # keeps the menu walk off the rule-set picker
+ssbu-arena doctor                            # must print "ready"
+ssbu-arena manifest write tournament.json    # after committing runtime/; contestants run "manifest check"
+
+# per entry (the arena holds the game: take the lock if the machine is shared)
+flock /tmp/ssbu_game.lock ssbu-arena validate entries/alice.zip
+flock /tmp/ssbu_game.lock ssbu-arena run entries/alice.zip --opponent cpu:7 --episodes 10 --seed 0 --out results/alice_vs_cpu7.json
+
+# head to head (sides alternate, each seed on both sides)
+flock /tmp/ssbu_game.lock ssbu-arena run entries/alice.zip --opponent entries/bob.zip --episodes 10 --seed 0 --out results/alice_bob.json
+echo $?    # 0 complete, 1 bad submission, 2 bad setup, 3 incomplete: re-run, do not rank
+```
+
+Rank only results with `"complete": true`; sum `summary.a.score` per match as in `docs/SUBMISSION.md` section 6.
+The game needs a display (`:0`); one game at a time per machine.
+
+## 4. What remains before it can be hosted
+
+* A runner service: accept a zip, store it, run `validate` then the schedule, store the result JSON, one game per
+  machine at a time, a wall-clock cap per match (a match is now bounded: 10 s hard call limit, 10% late cap,
+  void episodes stop after 3, but there is no overall deadline).
+* Reproducibility work from issue 1 in the runtime, or a documented tolerance.
+* Commit `runtime/` and pin it in the manifest; check the manifest on the host at start.
+* A defined schedule (round robin, number of episodes, seeds, CPU level) and a place for the results.
+* Decide the fault penalty (500) and the 10% late limit; both are new in this pass and are plain constants
+  (`match.FAULT_PENALTY`, `launch.Game.make_duel`: `late_limit`).
+* Run the arena as an unprivileged user on a machine with no secrets; keep the Landlock ABI >= 4 kernel.
+* Confirm the Donkey Kong mirror rule (docs say "assumed, not confirmed").
+* Faster menu-walk recovery (issue 2).
+
+## 5. Changes made in this pass (all in `ssbu-gym`)
+
+| File | Change |
+|---|---|
+| `submission.py` | `validate()` runs in the sandbox; stops after 5 slow decisions; zip size/entry limits; `--no-sandbox` |
+| `sandbox.py`, `_worker.py` | raw non-blocking protocol reads, 1 MB reply cap, malformed reply handling, stderr drain, worker restart, no `fork`/`vfork`/process clone |
+| `duel.py` | `PolicyFault` (side + reason), faults from `act`/`reset`/invalid action/too many late decisions, PLUS stripped |
+| `match.py` | policy fault vs infrastructure failure, fault penalty, replay after a game restart, void episodes, `complete`, stop after 3 void |
+| `arena.py` | recovers the game on infra errors, result file format, exit codes, spec checks, sandboxed `validate`, manifest refuses dirty runtime |
+| `env/gym_action.py` | NaN/inf buttons refused, no int8 overflow |
+| `env/gym_env.py` | `reset(seed)` reaches the game; `close()` releases the lockstep reset client (fd leak) |
+| `input/pads_block.py` | a corrupt or stale pads block is re-initialised |
+| `launch.py` | `Game.make_env()` + `PadAdapter`, `SSBU_SAVE_BACKUP` restore, `late_limit` on duels |
+| `tests/test_hardening.py` (new, 28 tests), `tests/test_pads_block.py`, `tests/test_live_game.py` (+3 live), `tests/test_submission.py` | regression tests |
+| `README.md`, `docs/SUBMISSION.md`, `docs/ENVIRONMENT.md` | docs corrected / extended |
+
+### 2026-12-01 additions: contestant tooling (no game needed; 27 new tests, suite 260 passed / 29 skipped)
+
+`ssbu-arena init|check|pack` (`participant.py`), `ssbu_gym.helpers` (`Action`, `toward`, `offstage`...), `ssbu_gym.nn`
+(torch `.npz` export + numpy `mlp` / `gru_last`, checked against real torch to 6e-8), `docs/QUICKSTART.md`, `docs/TRAINING.md`.
+Also: `ssbu-gym-wait-live --help`, `SSBU_MENU_TIMEOUT`. Not done: a hosted runner / `submit`, a mock env for closed-loop
+tests without the game, publishing the `rl-runtime` fork, the determinism work (needs the game free).
+
+## 6. How this was verified, and what could not be
+
+* Static and sandbox rows: run directly (`/tmp/adv`, `/tmp/adv2`, `tests/`), clean venv.
+* Live rows: scripts in `/tmp/sg_logs/` (`live_gym.py`, `live_duel.py`, `arena_bombs.sh`, `arena_duel.sh`,
+  `robust.sh`, `diag*.py`; copies in `tools/tournament_checks/`) run under the shared game lock; their logs are `/tmp/sg_logs/*.log` and `*.json`.
+* The game lock was held by other jobs (an orphaned `live_view`, then two training scripts) for about 2 of the 2.5
+  hours, so live testing was in a few short windows, and the last queued steps (corrected POV test, `diag3`,
+  `robust.sh` R2 to R4, the rest of the live pytest file) never ran; I cancelled them rather than leave unattended
+  jobs that kill games. Everything in `tools/tournament_checks/` is ready to re-run.
+* **One side effect to know about:** my deliberate junk-file test left `/dev/shm/ssbu_pads.bin` corrupt for about 3
+  minutes (22:11 to 22:14) while your next job could have launched; I repaired it (valid SSBP block now). With the
+  new `PadsBlock` that cannot happen again.
+* Not verified: a run against another machine or kernel; Landlock ABI < 4 (the arena then refuses to run,
+  checked by a mock only); hundreds of episodes in a row (35 done); long episodes beyond 900 steps for a full match
+  at 1800; two arenas at once (not supported by design).

@@ -1075,6 +1075,8 @@ class SSBUGymEnv(gym.Env):
         t0 = time.perf_counter()
         self._neutralise_input()
         if self._lockstep:
+            if seed is not None:                # the game's RNG is re-seeded inside the reset
+                self._lock_seed = int(seed)
             return self._reset_lockstep(t0)
         reset_fn = self._get_reset_fn()
         reset_used = False
@@ -1271,6 +1273,12 @@ class SSBUGymEnv(gym.Env):
             except Exception:                  # pragma: no cover
                 pass
             self._gate = None
+        if self._lock_reset is not None:       # the control block's fd + mmap (one leaked per episode before)
+            try:
+                self._lock_reset.close()
+            except Exception:                  # pragma: no cover
+                pass
+            self._lock_reset = None
         self.reader.close()
         adapter = self._input_adapter
         if adapter is not None and callable(getattr(adapter, "close", None)):

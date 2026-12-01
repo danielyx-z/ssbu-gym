@@ -55,6 +55,16 @@ class CPU:
             raise ValueError("CPU level must be 1..9")
 
 
+class PolicyFault(RuntimeError):
+    """A competitor's policy broke the rules (raised, died, returned an invalid action, was too
+    slow).  ``side`` is the player slot it controlled.  Anything else that goes wrong in an
+    episode (the game, the reader, a refused reset) is infrastructure, not the policy's fault."""
+
+    def __init__(self, side: int, reason: str):
+        super().__init__(f"player {side + 1}'s policy: {reason}")
+        self.side, self.reason = int(side), str(reason)
+
+
 def check_policy(obj: Any, what: str = "policy") -> Any:
     """Return ``obj`` if it is a usable policy, else raise a clear error."""
     for name in ("reset", "act"):
@@ -136,6 +146,8 @@ def canonical_to_pad(action: Any) -> dict:
     names = []
     trigger = float(can["trigger"])
     for n in can["button_names"]:
+        if n == "PLUS":
+            continue                       # pauses the game: never reaches a pad during an episode
         if n in ("ZL", "ZR"):
             trigger = 1.0
         else:
@@ -243,7 +255,8 @@ class Duel:
                  clock: Callable[[], float] = time.perf_counter,
                  decision_timeout: float | None = None, objects: Any = None,
                  characters: tuple | None = None, stage: str | None = None,
-                 diagnose: Callable[[], str] | None = None, status_path: str | None = None):
+                 diagnose: Callable[[], str] | None = None, status_path: str | None = None,
+                 late_limit: int | None = None):
         if len(players) != 2:
             raise ValueError("players must be (player0, player1)")
         self.players = tuple(check_opponent(p) for p in players)
@@ -274,6 +287,8 @@ class Duel:
         self._act_seconds = (0.0, 0.0)
         self.diagnose = diagnose           # () -> text about the game, added to a failed reset
         self.late_decisions = [0, 0]
+        #: more late decisions than this in one episode is a policy fault (None: no limit)
+        self.late_limit = late_limit
         self._neutral = gym_action.neutral_action()
 
     # -- helpers --------------------------------------------------------
@@ -372,9 +387,12 @@ class Duel:
         self.steps_taken = 0
         self.write_status()
         self.late_decisions = [0, 0]
-        for p in self.players:
+        for side, p in enumerate(self.players):
             if not isinstance(p, CPU):
-                p.reset()
+                try:
+                    p.reset()
+                except Exception as exc:                   # noqa: BLE001
+                    raise PolicyFault(side, f"reset() failed: {type(exc).__name__}: {exc}") from exc
         return self._states(), info
 
     def write_status(self) -> None:
@@ -436,14 +454,23 @@ class Duel:
             if self._cpu(s):
                 continue
             t = self.clock()
-            raw = self.players[s].act(states[s])
+            try:
+                raw = self.players[s].act(states[s])
+            except Exception as exc:                       # noqa: BLE001
+                raise PolicyFault(s, f"act() failed: {type(exc).__name__}: {exc}") from exc
             secs[s] = self.clock() - t
             late = (self.decision_timeout is not None
                     and secs[s] > self.decision_timeout)
             if late:                          # a late decision is a neutral one
                 self.late_decisions[s] += 1
                 raw = self._neutral
-            acts[s] = gym_action.decode_action(raw)
+                if self.late_limit is not None and self.late_decisions[s] > self.late_limit:
+                    raise PolicyFault(s, f"too slow: more than {self.late_limit} decisions over "
+                                         f"{1000 * (self.decision_timeout or 0):.0f} ms in one episode")
+            try:
+                acts[s] = gym_action.decode_action(raw)
+            except Exception as exc:                       # noqa: BLE001
+                raise PolicyFault(s, f"invalid action: {type(exc).__name__}: {exc}") from exc
         for s in (0, 1):
             if acts[s] is None:
                 self.pads.neutral(s, connected=False)

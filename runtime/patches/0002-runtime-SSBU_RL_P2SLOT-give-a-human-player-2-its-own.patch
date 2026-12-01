@@ -1,0 +1,42 @@
+From f41b9cf296f8477f0668e5e60b0bdb3cbe81aa25 Mon Sep 17 00:00:00 2001
+From: danielyxz <danielyxz@users.noreply.invalid>
+Date: Wed, 25 Nov 2026 00:44:15 -0700
+Subject: [PATCH 2/2] runtime: SSBU_RL_P2SLOT, give a human player 2 its own
+ controller slot
+
+---
+ docs/RL_RUNTIME.md   | 1 +
+ runtime/debug_mode.c | 8 ++++++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/docs/RL_RUNTIME.md b/docs/RL_RUNTIME.md
+index 3a771d1..b8b3de8 100644
+--- a/docs/RL_RUNTIME.md
++++ b/docs/RL_RUNTIME.md
+@@ -13,6 +13,7 @@ a bot).  Everything is off unless `SSBU_RL=1`.  No game files are involved.
+ | `SSBU_INPUT_NO_FOCUS=1` | pads and keyboard stay live while another window has focus |
+ | `SSBU_RL_RESET_STATUS=0` | do not force the WAIT status on reset (default: forced, so every episode starts clean) |
+ | `SSBU_FIXED_SEED=<n>` | seed the match RNG at match start |
++| `SSBU_RL_P2SLOT=<n>` | with `SSBU_PAD_FROM_CTL=1` and a human player 2 (`p2=human` in `SSBU_DEBUG_MATCH`): give player 2 controller slot `n` (use 1) so it reads pad 1 of the pads block instead of pad 0 |
+ 
+ Control block commands (`cmd`, `arg0..3`): 1 set seed, 2 set pad, 3 clear pad.
+ A reset is requested by incrementing `reset_seq`; the runtime sets `ack_seq`
+diff --git a/runtime/debug_mode.c b/runtime/debug_mode.c
+index 28e1622..8e7db2e 100644
+--- a/runtime/debug_mode.c
++++ b/runtime/debug_mode.c
+@@ -1117,6 +1117,14 @@ static void match_player_hook(Ctx *c, void *user) {
+     if (g_hs_wanted) hs_apply(st, idx, type_was);       /* R3: the match both online games agreed (rb_net.c handshake) */
+     if (g_dm_players > 0 && idx >= g_dm_players && idx < 8) wr32(st + 0x78, 3);      /* players=<n>: no panels/records beyond n */
+     if (idx == 1) g_dm_state1_ok = safe_read(st, g_dm_state1, sizeof g_dm_state1);
++    {   /* SSBU_RL_P2SLOT=<n>: a human player 2 made from a CPU panel has controller slot -1 (state + 0x210) and no controller flag
++         * (state + 0x450), so the game gives it no pad of its own and it reads player 1's.  Player 1's panel has slot 0 and flag 1. */
++        const char *e = getenv("SSBU_RL_P2SLOT");
++        if (e && *e && idx == 1 && rd32(st + 0x78) == 0) {
++            wr32(st + 0x210, (uint32_t)atoi(e)); wr8(st + 0x450, 1);
++            printf("selfplay: player 2 controller slot -> %d (state + 0x210), controller flag set\n", atoi(e)); fflush(stdout);
++        }
++    }
+     g_orig_player_record(c);
+     if (idx == 1 && g_hs_lwr && g_lwr_ctl_ok) for (int i = 0; i < 2; i++) wr8(MI_PLAYER(i) - 8 + 0x48, g_lwr_ctl[i][LWR_CTL]);      /* (R3 lwr) each player's own option byte (record + 0x48, see lwr_own_controls) */
+     if (idx == 1 && rd32(st + 0x78) == 0) { void input_mark(const char *what); input_mark("setup-2p"); }      /* (R3 pub2, test aid) a match set up with a human player 2 (SSBU_SEQ @untilmark:setup-2p) */

@@ -15,7 +15,8 @@ There is no simulator or mock: everything runs on the real game.
 
 * **The game** is the open-source SSBU recomp (`OpenSmash-Ultimate/ssbu-recomp`)
   built from **your own** game dump, plus a small set of RL patches (the
-  `rl-runtime` branch; see `docs/RL_RUNTIME.md` in that repo). No game files are
+  series in `runtime/`; `ssbu-arena runtime apply` puts them on a branch `rl-runtime`, `runtime build` relinks the
+  host binary in seconds; see `runtime/README.md`). No game files are
   distributed.
 * **Lockstep:** the game stops after every decision and runs exactly 2 frames
   when told to. Results do not depend on how fast your policy or the machine is.
@@ -53,7 +54,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus,
   block, and restarts the game if the walk lands on the wrong screen (about one
   launch in three under CPU load). It needs `SSBU_RECOMP_DIR` (or a
   `ssbu-recomp` checkout beside this repository). Logs go to `~/.cache/ssbu_gym/`.
-  A launch takes about 40 seconds. Use `speed=4`: lockstep needs a speed other than 1, and the menu walk's timing is only tuned for 4.
+  A launch takes about 30 to 40 seconds. Set `SSBU_SAVE_BACKUP=<a known-good system_data.bin>` and every launch first copies it over the game's save (target: `SSBU_SAVE_TARGET`, default the userdata `save/save_data/system_data.bin`): each game session rewrites that file, and a drifted copy parks the menu walk on the rule-set picker. `SSBU_MENU_TIMEOUT=60` shortens the time one menu walk gets before the game is restarted (default 120 s; a failed walk costs the whole timeout). Use `speed=4`: lockstep needs a speed other than 1, and the menu walk's timing is only tuned for 4.
 * `SOLO_MATCH` is Donkey Kong (you) against a level-7 CPU Donkey Kong on Final
   Destination, 255 stocks, 999 minutes, items and hazards off. Change the level
   with `duel.CPU(level)` and `cpu=` in the match string.
@@ -87,6 +88,17 @@ reset is repeated, up to 3 times, until both fighters are at the spawn.
 * the episode ends when the match ends, on a stock loss when the match has few
   stocks, or at `max_steps` (truncation)
 
+`launch.Game.make_env()` gives this env ready to use against the CPU (you are player 1; actions go to pad 0;
+`reward_mode="combat"`):
+
+```python
+with launch.Game(launch.SOLO_MATCH, speed=4) as game:
+    env = game.make_env(max_steps=900)
+    obs, info = env.reset(seed=0)
+    obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+    env.close()
+```
+
 Pass `input_adapter=NoopInputAdapter()` when something else writes the pads
 (`Duel` does). The default adapter is a uinput pad, which needs `/dev/uinput`.
 
@@ -108,7 +120,7 @@ runtime's `docs/RL_RUNTIME.md`):
 ```bash
 pip install -e ".[dev]"
 pytest                                  # no game: pure functions, formats, the validator
-SSBU_LIVE=1 pytest tests/test_live_game.py   # starts the game; about 1 minute
+SSBU_LIVE=1 pytest tests/test_live_game.py   # starts the game; several minutes
 ```
 
 The live tests check, on the real game: every decision is exactly 2 frames, our
@@ -126,7 +138,7 @@ the match runner against the CPU, and the sample submission playing a fight.
 | Menu walk | works; a launch fails and is retried about 1 time in 3 under load |
 | Sandboxed policy process (`sandbox.py`, 15 tests with hostile policies), `ssbu-arena validate/doctor/run` | **works** (run checked live, sandboxed, vs CPU and vs a policy) |
 | Hosted runner, runtime manifest with checksums | not built |
-| Public runtime fork | prepared locally, not published; the live runs above used the private build, not yet the public `rl-runtime` branch |
+| Public runtime fork | the patch series is in `runtime/` (apply with `ssbu-arena runtime apply`; applies cleanly, compiles); not published as a repository; the live runs above used the private build, not yet one built from this series |
 | Character rule (Donkey Kong mirror) | assumed, not confirmed |
 
 **Two players on one game.** Works. A human player 2 made from the saved CPU panel
@@ -257,6 +269,10 @@ charge shots, missiles, boomerang, arrows and bombs arrive as the opponent's wit
 Samus shot 28.0 / r8.0, Link's boomerang 8.0 / r4.0 falling to 3.0 / r3.6, a Link bomb explosion 7.0 / r14.0).
 
 ## The arena view (a nicer, debugging-first HUD)
+
+**One command:** `ssbu-watch mybot [--opponent cpu:7|other_bot.zip] [--episodes 3]` runs the match (every `ssbu-arena run` option works)
+and opens this view beside the game for its length; `--no-view` turns it off, `--view-full` / `--view-focus N` change it. Without a
+display or tkinter the match still runs and it says why there is no view.
 
 `python -m ssbu_gym.scripts.view` (or `ssbu-view`) is the viewer to use while building a policy. Open it next to
 a running game: it finds the game window and sits beside it; `--compact` makes a narrow 620x720 version that fits

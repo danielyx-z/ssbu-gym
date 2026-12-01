@@ -10,22 +10,26 @@ someone else's policy.
 > reset, scoring, match runner, sample submission; 13 live tests). The sandbox
 > and the `ssbu-arena` CLI (`validate`, `doctor`, `run`) work; the hosted runner is not built. See "Status" in `docs/ENVIRONMENT.md`.
 
-## Check a submission (no game)
+## Make a submission in five minutes (no game needed)
 
 ```bash
 pip install -e ".[dev]"
-python -m ssbu_gym.submission examples/dk_bc     # format, speed, action shape
+ssbu-arena init mybot       # a folder with a bot that already plays; edit mybot/policy.py
+ssbu-arena check mybot      # tells you in plain words what to fix
+ssbu-arena pack mybot       # mybot-0.1.0.zip: the file you send in
 ```
 
-Expected: `OK` and a mean decision time well under a millisecond.
+Start with [`docs/QUICKSTART.md`](docs/QUICKSTART.md). Training a network on your own machine (and exporting it to
+numpy): [`docs/TRAINING.md`](docs/TRAINING.md). The tournament's own check is also
+`python -m ssbu_gym.submission examples/dk_bc` (`OK` and a mean decision time well under a millisecond).
 
 ## Play it on the game
 
 Needs the game built from your own dump (`SSBU_RECOMP_DIR`, see
-`docs/ENVIRONMENT.md`):
+`docs/ENVIRONMENT.md`) with the RL patches (`ssbu-arena runtime status | apply | build`, see `runtime/README.md`):
 
 ```bash
-SSBU_LIVE=1 pytest tests/test_live_game.py            # starts the game, about 1 minute
+SSBU_LIVE=1 pytest tests/test_live_game.py            # starts the game, several minutes
 ```
 
 ## A policy is this
@@ -38,7 +42,7 @@ class Policy:
         ...
     def act(self, state):                  # every 2 game frames
         # state["self"], state["opponent"], state["obs"] ... from your point of view
-        return {"buttons": np.zeros(12),   # A B X Y L R ZL ZR PLUS MINUS DPAD_L DPAD_R
+        return {"buttons": np.zeros(12),   # A B X Y L R ZL ZR PLUS MINUS DPAD_L DPAD_R  (ZL/ZR shield, L/R grab)
                 "stick": (1.0, 0.0),       # run right
                 "cstick": (0.0, 0.0)}
 ```
@@ -49,6 +53,8 @@ Put it in a folder with a `submission.json`, and that folder is a submission.
 
 | | |
 |---|---|
+| [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | first submission in five minutes: `init`, `check`, `pack` |
+| [`docs/TRAINING.md`](docs/TRAINING.md) | train on your own machine (RL, cloning), export to numpy, submit |
 | [`docs/SUBMISSION.md`](docs/SUBMISSION.md) | the format, the state and action reference, limits, scoring, how to check and test a submission |
 | [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) | how the game, the state and the pads connect; launching the game; playing the CPU; what works and what does not |
 | [`docs/PLAN.md`](docs/PLAN.md) | the design plan and decisions |
@@ -65,15 +71,20 @@ src/ssbu_gym/
   duel.py     two-player play: policies, ego state, scoring
   match.py    a series of episodes
   submission.py  load and validate a submission
+  participant.py init / check / pack (what `ssbu-arena init|check|pack` run)
+  helpers.py  Action builder and state helpers for writing a policy
+  nn.py       export a torch model to .npz and run it with numpy
 examples/     the sample submission
 tests/        pure-function tests, and live tests that run the real game
 ```
 
 ## Requirements
 
-Python 3.10+, numpy, gymnasium. Playing live also needs Linux, the game built
-from your own dump with the runtime's RL patches, and a display. No game files
-are in this repository.
+**Linux only.** The sandbox (Landlock + seccomp, kernel 6.7+), the shared-memory bridge (`/dev/shm`, `/proc`), the
+runtime patches, the viewer and the screen recording are Linux and X11. Python 3.10+, numpy and gymnasium. Playing live
+also needs the game built from your own dump with the runtime's RL patches, and a display. macOS and Windows are not
+supported: the no-game commands (`init`, `check --no-sandbox`, `pack`) use mostly portable code, but they import `fcntl`
+and `ctypes` and this is untested; on Windows, WSL2 is also untested. No game files are in this repository.
 
 Licence: MIT.
 
@@ -85,7 +96,13 @@ ssbu-arena doctor
 ssbu-arena run my_submission --opponent cpu:7 --episodes 10   # or --opponent other_submission
 ```
 
-Submissions run sandboxed (no network, no writes, no access to the game's memory) unless `--no-sandbox`.
+Submissions run sandboxed (no network, no writes, no new processes, no access to the game's memory) unless `--no-sandbox`;
+this includes `validate`, which used to import the submission in the host process.
+
+`run` exit codes: 0 complete, 1 the submission failed validation, 2 bad setup (bad option, no sandbox, bad spec),
+3 incomplete (an episode could not be played even after restarting the game, or the run was interrupted). `--out` writes
+a `ssbu-arena-result-v1` JSON: both competitors' names and content hashes, every episode (seed, side, scores,
+faults, late decisions, replays), and `complete`.
 
 Bigger game window: `launch.Game(..., window=(1600, 900))` or `ssbu-arena run ... --window 1600x900` (writes a private graphics.ini copy; the game's own is untouched; checked live).
 
@@ -102,4 +119,4 @@ The sample submission `examples/dk_bc` is the project's first behavioural clone 
 
 Other characters and the unlocked save: see "Characters, the unlocked save and projectiles" in `docs/ENVIRONMENT.md`.
 
-Watch a match: `python -m ssbu_gym.scripts.view` (or `ssbu-view`; `--compact` beside the game, `--mock` without one). See "The arena view" in `docs/ENVIRONMENT.md`.
+Watch a match: `ssbu-watch mybot` (runs it and opens the view beside the game), or attach to a running game with `ssbu-view` (`--compact` beside the game, `--mock` without one). See "The arena view" in `docs/ENVIRONMENT.md`.

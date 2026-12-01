@@ -4,7 +4,7 @@
 Use inside a game_session command before an eval/recorder step that expects the
 game to already be in a match (the R2 reset refuses when no fight is live).
 
-    .venv/bin/python tools/mem/wait_live.py [timeout_s]
+    ssbu-gym-wait-live [timeout_s]
 """
 
 from __future__ import annotations
@@ -21,7 +21,15 @@ from ssbu_gym.env.gym_env import RawSnapshotReader  # noqa: E402
 
 
 def main() -> int:
-    timeout = float(sys.argv[1]) if len(sys.argv) > 1 else 120.0
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    try:
+        timeout = float(args[0]) if args else 120.0
+    except ValueError:
+        print(f"wait-live: timeout must be a number of seconds, got {args[0]!r}", file=sys.stderr)
+        return 2
     r = RawSnapshotReader()
     t0 = time.time()
     while time.time() - t0 < timeout:

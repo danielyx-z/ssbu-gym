@@ -44,6 +44,7 @@ OPTIONAL_KEYS = {"author": str, "character": str, "requires": list,
 #: 2 game frames = 1/30 s of game time, but the game waits for the policy.
 DECISION_BUDGET_S = 0.25
 MAX_SIZE_MB = 200
+MAX_FILES = 5000
 
 
 class SubmissionError(Exception):
@@ -81,6 +82,12 @@ def extract(path: str, into: str) -> str:
         raise SubmissionError(f"{path} is neither a directory nor a zip file")
     root = os.path.realpath(into)
     with zipfile.ZipFile(path) as z:
+        infos = z.infolist()
+        total = sum(i.file_size for i in infos) / 1e6          # declared sizes: refuse a zip bomb before unpacking
+        if total > MAX_SIZE_MB:
+            raise SubmissionError(f"the zip unpacks to {total:.0f} MB; the limit is {MAX_SIZE_MB} MB")
+        if len(infos) > MAX_FILES:
+            raise SubmissionError(f"the zip has {len(infos)} entries; the limit is {MAX_FILES}")
         for name in z.namelist():
             if not os.path.realpath(os.path.join(root, name)).startswith(root + os.sep):
                 raise SubmissionError(f"unsafe path in zip: {name}")
@@ -204,9 +211,23 @@ def _check_action(raw: Any) -> None:
 
 
 def validate(path: str, decisions: int = 200, seed: int = 0,
-             budget_s: float = DECISION_BUDGET_S) -> Report:
+             budget_s: float = DECISION_BUDGET_S, sandbox: bool | None = None) -> Report:
+    """Check a submission.  The submission's code is untrusted, so by default it runs in the
+    sandbox process (``ssbu_gym.sandbox``), exactly as in a match.  ``sandbox=None`` means
+    "sandboxed when this machine supports it"; ``True`` fails when it does not; ``False`` runs the
+    code inside this process (only for your own code)."""
+    from ssbu_gym import sandbox as _sandbox
     rep = Report()
+    can_box, why = _sandbox.available()
+    use_box = can_box if sandbox is None else bool(sandbox)
+    if use_box and not can_box:
+        rep.fail(f"cannot sandbox here: {why}; pass --no-sandbox to run your own code unsandboxed")
+        return rep
+    if not use_box:
+        rep.warnings.append("the submission ran inside this process, not in the sandbox"
+                            + ("" if sandbox is False else f" ({why})"))
     with tempfile.TemporaryDirectory() as tmp:
+        policy = None
         try:
             directory = extract(path, tmp)
             size = sum(os.path.getsize(os.path.join(r, f))
@@ -217,56 +238,69 @@ def validate(path: str, decisions: int = 200, seed: int = 0,
             rep.name = f"{manifest['name']} {manifest['version']}"
             if not re.fullmatch(r"[a-z][a-z0-9_]{1,24}", str(manifest.get("character", "donkey"))):
                 rep.fail("character must be a lowercase internal fighter name, e.g. 'donkey'")
-            policy = load_policy(directory, manifest)
+            if not rep.ok:
+                return rep
+            if use_box:
+                policy = _sandbox.SandboxedPolicy(directory, call_timeout=max(5.0, 8 * budget_s))
+            else:
+                policy = load_policy(directory, manifest)
         except SubmissionError as exc:
             rep.fail(str(exc))
             return rep
         except Exception as exc:                           # noqa: BLE001
             rep.fail(f"could not build the policy: {type(exc).__name__}: {exc}")
             return rep
-
-        states = synthetic_states(decisions, seed)
-
-        def run() -> list:
-            policy.reset()
-            acts = []
-            for st in states:
-                t = time.perf_counter()
-                raw = policy.act(dict(st, self=dict(st["self"]),
-                                      opponent=dict(st["opponent"])))
-                dt = time.perf_counter() - t
-                _check_action(raw)
-                acts.append(gym_action.decode_action(raw))
-                times.append(dt)
-            return acts
-
-        times: list = []
         try:
-            first = run()
-        except Exception as exc:                           # noqa: BLE001
-            rep.fail(f"act() failed on a valid state: {type(exc).__name__}: {exc}")
-            return rep
-        rep.decisions = len(times)
-        rep.mean_ms = 1000 * float(np.mean(times))
-        rep.max_ms = 1000 * float(np.max(times))
-        if max(times) > budget_s:
-            rep.fail(f"a decision took {rep.max_ms:.0f} ms; the budget is "
-                     f"{budget_s * 1000:.0f} ms")
-        elif float(np.mean(times)) > budget_s / 4:
-            rep.warnings.append("mean decision time is over a quarter of the budget")
-
-        try:                                               # reset() must restore the start
-            second = run()
-            same = all(np.array_equal(a["buttons"], b["buttons"])
-                       and np.allclose(a["stick"], b["stick"])
-                       for a, b in zip(first, second))
-            if not same:
-                rep.warnings.append(
-                    "two runs after reset() differ: fine if the policy samples "
-                    "with an unseeded RNG, but results will not be reproducible")
-        except Exception as exc:                           # noqa: BLE001
-            rep.fail(f"reset() then act() failed: {type(exc).__name__}: {exc}")
+            _run_checks(rep, policy, decisions, seed, budget_s)
+        finally:
+            closer = getattr(policy, "close", None)
+            if callable(closer):
+                closer()
     return rep
+
+
+def _run_checks(rep: Report, policy: Any, decisions: int, seed: int, budget_s: float) -> None:
+    states = synthetic_states(decisions, seed)
+    times: list = []
+
+    def run() -> list:
+        policy.reset()
+        acts = []
+        for st in states:
+            t = time.perf_counter()
+            raw = policy.act(dict(st, self=dict(st["self"]), opponent=dict(st["opponent"])))
+            dt = time.perf_counter() - t
+            _check_action(raw)
+            acts.append(gym_action.decode_action(raw))
+            times.append(dt)
+            if sum(t > budget_s for t in times) >= 5:      # clearly too slow: do not wait for all
+                break
+        return acts
+
+    try:
+        first = run()
+    except Exception as exc:                               # noqa: BLE001
+        rep.fail(f"act() failed on a valid state: {type(exc).__name__}: {exc}")
+        return
+    rep.decisions = len(times)
+    rep.mean_ms = 1000 * float(np.mean(times))
+    rep.max_ms = 1000 * float(np.max(times))
+    if max(times) > budget_s:
+        rep.fail(f"a decision took {rep.max_ms:.0f} ms; the budget is {budget_s * 1000:.0f} ms")
+        return
+    elif float(np.mean(times)) > budget_s / 4:
+        rep.warnings.append("mean decision time is over a quarter of the budget")
+
+    try:                                                   # reset() must restore the start
+        second = run()
+        same = all(np.array_equal(a["buttons"], b["buttons"]) and np.allclose(a["stick"], b["stick"])
+                   for a, b in zip(first, second))
+        if not same:
+            rep.warnings.append(
+                "two runs after reset() differ: fine if the policy samples "
+                "with an unseeded RNG, but results will not be reproducible")
+    except Exception as exc:                               # noqa: BLE001
+        rep.fail(f"reset() then act() failed: {type(exc).__name__}: {exc}")
 
 
 def main(argv=None) -> int:
@@ -274,8 +308,11 @@ def main(argv=None) -> int:
     ap.add_argument("path", help="submission directory or .zip")
     ap.add_argument("--decisions", type=int, default=200)
     ap.add_argument("--budget-ms", type=float, default=DECISION_BUDGET_S * 1000)
+    ap.add_argument("--no-sandbox", action="store_true",
+                    help="run the policy inside this process (default: in the sandbox when available)")
     a = ap.parse_args(argv)
-    rep = validate(a.path, a.decisions, budget_s=a.budget_ms / 1000)
+    rep = validate(a.path, a.decisions, budget_s=a.budget_ms / 1000,
+                   sandbox=False if a.no_sandbox else None)
     print("\n".join(rep.lines()))
     return 0 if rep.ok else 1
 
