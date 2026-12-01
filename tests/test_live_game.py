@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from ssbu_gym import duel, launch, match, state_schema, submission
+from ssbu_gym import duel, launch, match, rules, state_schema, submission
 
 LIVE = os.environ.get("SSBU_LIVE") == "1"
 SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -122,7 +122,8 @@ class SoloLiveTest(unittest.TestCase):
         self.assertEqual([e.error for e in res.episodes], [None, None])
         self.assertEqual([e.a_side for e in res.episodes], [0, 0])
         self.assertEqual([e.steps for e in res.episodes], [100, 100])
-        self.assertEqual([e.end_reason for e in res.episodes], ["max_steps"] * 2)
+        self.assertEqual([e.end_reason for e in res.episodes], [rules.END_TIME] * 2)   # the clock (100 here)
+        self.assertTrue(all(e.result in ("a", "b", "draw") for e in res.episodes))
         res = match.play_match(duel.CPU(7), Scripted(), make, episodes=1)
         self.assertEqual(res.episodes[0].a_side, 1)          # the CPU is player 2
         self.assertTrue(np.isfinite(res.summary()["a"]["score"]))
@@ -167,6 +168,41 @@ class SoloLiveTest(unittest.TestCase):
             self.assertIsInstance(r, float)
             self.assertEqual(info["frames_advanced"], 2)
         self.assertTrue(trunc and info["end_reason"] == "max_steps")
+
+    def test_make_env_ends_on_the_third_stock_and_the_next_reset_gives_them_back(self):
+        env = self.game.make_env()
+        self.addCleanup(env.close)
+        for seed in (1, 2):
+            env.reset(seed=seed)
+            self.assertEqual([f["damage"] for f in env.last_snapshot.fighters[:2]], [0.0, 0.0])
+            side, stocks = None, []
+            for _ in range(3000):                     # walk off, away from the CPU, and fast-fall
+                me, other = env.last_snapshot.fighters[:2]
+                side = side or (-1.0 if other["x"] > me["x"] else 1.0)
+                stick = (side, 0.0) if me["on_ground"] else (0.4 * side, -1.0)
+                _, _, term, trunc, info = env.step({"buttons": np.zeros(12, np.int8), "stick": np.array(stick),
+                                                    "cstick": np.zeros(2)})
+                if not stocks or stocks[-1] != info["stocks_left"][0]:
+                    stocks.append(info["stocks_left"][0])
+                if term or trunc:
+                    break
+            self.assertEqual((term, trunc, info["end_reason"]), (True, False, rules.END_STOCKS), stocks)
+            self.assertEqual(stocks, [3, 2, 1, 0])
+
+    def test_a_match_of_real_games_ends_on_stocks_and_ranks_them(self):
+        class Leave(Scripted):
+            def reset(self):
+                self.side = None
+
+            def act(self, state):
+                me = state["self"]
+                self.side = self.side or (-1.0 if state["opponent"]["x"] > me["x"] else 1.0)
+                stick = (self.side, 0.0) if me["on_ground"] else (0.4 * self.side, -1.0)
+                return {"buttons": np.zeros(12), "stick": stick, "cstick": (0.0, 0.0)}
+        res = match.play_match(Leave(), duel.CPU(7), lambda players: self.game.make_duel(players), episodes=2)
+        self.assertEqual([(e.end_reason, e.a["stocks_left"], e.result, e.decided_by, e.error) for e in res.episodes],
+                         [(rules.END_STOCKS, 0, "b", rules.BY_STOCKS, None)] * 2)
+        self.assertEqual((res.winner, res.decided_by, res.points("b")), ("b", "games", 2.0))
 
     def test_a_policy_fault_ends_that_episode_and_the_game_carries_on(self):
         class Bomb(Scripted):

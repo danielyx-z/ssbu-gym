@@ -29,7 +29,7 @@ from typing import Any
 
 import numpy as np
 
-from ssbu_gym import duel, kinds
+from ssbu_gym import duel, kinds, rules
 from ssbu_gym import objects as objects_mod
 from ssbu_gym import stages
 from ssbu_gym.env import gym_action, gym_env
@@ -146,6 +146,9 @@ def synthetic_states(n: int, seed: int = 0) -> list[dict]:
                 on_ground=int(rng.random() < 0.5)))
         side = i % 2                       # both sides get exercised
         me, other = fs[side], fs[1 - side]
+        deaths = (min(rules.STOCKS - 1, i // 70), min(rules.STOCKS - 1, i // 90))   # stocks go down over a check
+        me["stocks_left"] = rules.stocks_left(deaths[side])
+        other["stocks_left"] = rules.stocks_left(deaths[1 - side])
         for f in (me, other):
             f["character"] = "donkey"
             f["status_name"] = kinds.status_name(f["action_state"], "donkey")
@@ -160,8 +163,10 @@ def synthetic_states(n: int, seed: int = 0) -> list[dict]:
                     "blast": (-240.0, 240.0, 180.0, -140.0), "side": side,
                     "frame_skip": 2,
                     "stage": stages.stage_info("end"),
-                    "score": {"dealt": 0.0, "taken": 0.0, "kos": 0, "deaths": 0, "score": 0.0},
-                    "step": i, "max_steps": 900,
+                    "score": {"dealt": 0.0, "taken": 0.0, "kos": deaths[1 - side], "deaths": deaths[side],
+                              "score": 500.0 * (deaths[1 - side] - deaths[side]),
+                              "stocks_left": rules.stocks_left(deaths[side]), "percent": me["damage"]},
+                    "step": i, "max_steps": rules.GAME_STEPS, "time_left": rules.GAME_STEPS - i,
                     "projectiles": objects_mod.relative(
                         [] if i % 3 else [
                             {"pool": 1, "category": "weapon", "kind": 21, "name": "mario_fireball", "owner": side,

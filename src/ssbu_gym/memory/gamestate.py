@@ -336,7 +336,7 @@ class GameState:
         self._stage_global = (self.base + stage) if stage is not None else None
         self._seen_fight = False       # for match_state transition
         self._fight_off_at = None      # monotonic time of the last ready_go 1->0
-        self._prev_pos: dict[int, tuple[float, float, float]] = {}
+        self._prev_pos: dict[int, tuple[float, float, float, int | None]] = {}
         self._control_cache: dict[int, ControlLayout | None] = {}
         self._last_getter: dict[int, tuple[int, int, tuple]] = {}
         self.last_bounds: tuple[float, float, float, float] | None = None
@@ -738,13 +738,17 @@ class GameState:
         return row
 
     # -- all fighters -----------------------------------------------------
-    def read_fighters(self) -> tuple[bool, list[dict | None], int]:
+    def read_fighters(self, frame: int | None = None) -> tuple[bool, list[dict | None], int]:
         """(fight_on, [slot 0 row, slot 1 row], match_state).
 
         The list always has exactly MAX_FIGHTERS entries and is in player
         order: slot 0 = entry 0 (P1), slot 1 = entry 1 (P2).  A missing
         player is None (the reader writes a zeroed slot).  There is no
         human-first reorder any more (CONTRACTS v7).
+
+        ``frame`` (lockstep): the game frame this sample belongs to.  vx/vy are
+        then per game time at 60 fps, not per wall-clock time, so the same game
+        states give the same observation however fast the client runs.
         """
         impl = self.manager_impl()
         if not impl:
@@ -763,7 +767,8 @@ class GameState:
         for entry_id in range(schema.MAX_FIGHTERS):
             rows[entry_id] = self.read_fighter(impl, entry_id)
 
-        # derived velocity (units/second) from the previous sample
+        # derived velocity (units/second) from the previous sample: by game
+        # frames when the caller knows them (60 per second), else wall clock
         now = time.monotonic()
         for row in rows:
             if row is None:
@@ -773,13 +778,16 @@ class GameState:
                 continue
             prev = self._prev_pos.get(row["entry_id"])
             if prev:
-                dt = now - prev[2]
+                if frame is None:
+                    dt = now - prev[2]
+                else:
+                    dt = (frame - prev[3]) / 60.0 if prev[3] is not None else 0.0
                 if 1e-4 < dt < 0.5:
                     row["vx"] = (x - prev[0]) / dt
                     row["vy"] = (y - prev[1]) / dt
                     row["raw_flags"] |= (1 << schema.FIELD_INDEX["vx"]
                                          | 1 << schema.FIELD_INDEX["vy"])
-            self._prev_pos[row["entry_id"]] = (x, y, now)
+            self._prev_pos[row["entry_id"]] = (x, y, now, frame)
 
         # derived relative position / facing (slot pairs are fixed)
         if len(rows) >= 2:

@@ -5,8 +5,15 @@ zip is only unpacked for its manifest, and every run of the policy (the ``check`
 in the sandbox process (``ssbu_gym.sandbox``).  One job runs at a time, under the machine's game lock.
 
 Job life: ``queued -> validating -> (rejected | queued (waiting for the game) -> running -> done | failed)``.
-A match is capped at ``max_match_seconds`` of wall clock (game start-up is not part of it but has its own
-timeout, and the whole job has a hard cap).  A capped match is ``time_capped``: dev feedback, never rankable.
+A match is ``episodes`` games of the tournament rules (3 stocks, 5 minutes; ``ssbu_gym.rules``).  It is capped
+at ``max_match_seconds`` of wall clock (game start-up is not part of it but has its own timeout, and the whole job
+has a hard cap).  A capped match is ``time_capped``: dev feedback, never rankable.
+
+Sizing: a full 5-minute game is 9000 decisions.  Measured on the real game at speed 4 with idle policies
+(2026-12-01, 5 games on a loaded host): 104 to 143 s of wall clock per full game plus a few seconds per reset; a
+slow policy (near the 250 ms budget on some decisions) takes longer.  The default is 2 games and a 300 s cap: on a
+loaded host two full-length games leave almost no margin (raise ``--max-match-seconds`` there); a game that ends on
+stocks is much shorter (40 to 60 s for the sample bot against CPU 7).  The job cap is start-up (150 s) + the match cap + 150 s for the reset retries and wrap-up.
 
 The game, the policy, the recorder and the validator are injected (``Backends``), so all of this is
 tested with fakes and a fake clock.
@@ -27,7 +34,7 @@ import zipfile
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
-from ssbu_gym import arena, duel, launch, match, participant, record, sandbox, submission
+from ssbu_gym import arena, duel, launch, match, participant, record, rules, sandbox, submission
 
 log = logging.getLogger("ssbu_gym.runner")
 
@@ -65,12 +72,12 @@ class Config:
     max_upload_bytes: int = 50 << 20
     keep_hours: float = 48.0
     opponent: str = "cpu:7"
-    episodes: int = 6
-    steps: int = arena.EPISODE_STEPS
+    episodes: int = 2                       # games (3 stocks, 5 minutes each)
+    steps: int = arena.EPISODE_STEPS        # decisions on a game's clock (9000 = 5 minutes)
     seed: int = 0
-    max_match_seconds: float = 180.0
+    max_match_seconds: float = 300.0        # two full-length games (104-143 s each measured)
     startup_timeout: float = 150.0
-    job_timeout: float = 480.0              # from the game lock to the end: start-up + match + wrap-up
+    job_timeout: float = 600.0              # from the game lock to the end: start-up + match + wrap-up
     lock_path: str = GAME_LOCK
     lock_wait_seconds: float = 3600.0
     lock_poll: float = 2.0
@@ -310,6 +317,10 @@ class Service:
             elif job.status in ("validating", "running"):
                 job.status, job.message, job.finished = "failed", "the service restarted during this job; please submit again", self.wall()
                 self._save(job)
+                shutil.rmtree(self.path(job.id, "src"), ignore_errors=True)      # the killed run's leftovers
+                for leftover in ("video.mp4.part", "video.mp4.ffmpeg.log", "result.json.tmp"):
+                    with contextlib.suppress(OSError):
+                        os.unlink(os.path.join(self.jobs_dir, job.id, leftover))
 
     def _log(self, job: Job, text: str) -> None:
         path = self.path(job.id, "log.txt")
@@ -623,8 +634,9 @@ class Service:
                                       "version": manifest["version"], "character": manifest.get("character", "donkey")},
                                 "b": {"spec": cfg.opponent, "kind": "cpu"}},
                 "seed": cfg.seed, "steps_per_episode": cfg.steps, "episodes_requested": cfg.episodes,
+                "rules": dict(rules.RULES, game_steps=cfg.steps, standard=cfg.steps == rules.GAME_STEPS),
                 "sandbox": True, "fault_penalty": match.FAULT_PENALTY,
-                "score_formula": "dealt - taken + 500 * (kos - deaths); a policy fault costs one more stock (500)",
+                "score_formula": rules.SCORE_FORMULA,
                 "seconds": seconds, "complete": complete, "time_capped": capped,
                 "rankable": False, "note": NOT_RANKABLE + (": time-capped" if capped else ""),
                 "fatal": None, "infra_errors": [f"game problem {i + 1}" for i in range(len(infra_errors))],
@@ -638,8 +650,11 @@ class Service:
     @staticmethod
     def _summary(out: dict) -> str:
         s = out["summary"]
-        text = (f"your bot {s['a']['score']:+.1f} vs {out['b']} {s['b']['score']:+.1f} over "
-                f"{s['episodes']}/{out['episodes_requested']} episodes")
+        g = s["games"]
+        verdict = {"a": "your bot wins", "b": f"{out['b']} wins", None: "a draw"}[s["winner"]]
+        text = (f"games: your bot {g['a']}, {out['b']} {g['b']}, draws {g['draws']} ({verdict}"
+                + (f" on {s['decided_by']}" if s["decided_by"] else "") + f"); tiebreak {s['a']['score']:+.1f} vs "
+                f"{s['b']['score']:+.1f} over {s['episodes']}/{out['episodes_requested']} games")
         if out["time_capped"]:
             text += f"; time-capped at {out['hosted']['max_match_seconds']:.0f} s: not rankable, dev feedback only"
         elif not out["complete"]:

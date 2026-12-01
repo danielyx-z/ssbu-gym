@@ -1,29 +1,114 @@
-# Run from the ssbu-gym directory:   docker compose -f docker/docker-compose.yml up --build -d
-# Set before: RECOMP=/path/to/ssbu-recomp (built from your dump, with the RL patches: `ssbu-arena runtime build`)
-#             TOKENS=/path/to/tokens.txt (one bearer token per line)
+# The hosted runner with the real game.  See docs/DOCKER.md.  Run from the ssbu-gym directory:
+#
+#   export RECOMP=/path/to/ssbu-recomp DUMP=/path/to/dump TOKENS=/path/to/tokens.txt \
+#          SAVE=/path/to/backup/save/save_data/system_data.bin \
+#          SSBU_UID=$(id -u) SSBU_GID=$(id -g)
+#   docker compose -f docker/docker-compose.yml up --build -d
+#
+# The host's ssbu-recomp checkout and dump are read-only.  Everything the game writes goes to volumes.
+x-recomp-cache: &recomp-cache runner_cache:${RECOMP:?set RECOMP to the ssbu-recomp checkout}/build-linux/cache
+
 services:
-  runner:
+  # one-shot: give the volumes to the runner's user and, the first time, copy the host's shader cache (a cold cache
+  # means minutes of shader preparation, longer than the runner's start-up timeout)
+  init-volumes:
     build: {context: .., dockerfile: docker/Dockerfile}
+    image: ${SSBU_IMAGE:-ssbu-gym-runner:dev}
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["/usr/local/bin/init-volumes.sh"]
+    command: []
+    environment:
+      OWNER: "${SSBU_UID:-1000}:${SSBU_GID:-1000}"
+    volumes:
+      - type: bind
+        source: ${RECOMP}/build-linux/cache
+        target: /seed-cache
+        read_only: true
+        bind: {create_host_path: false}
+      - runner_cache:/v/cache
+      - runner_logs:/v/logs
+      - runner_home:/v/home
+      - runner_spool:/v/spool
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+
+  runner:
+    pull_policy: never                          # built locally by init-volumes's `build`; never pulled
+    image: ${SSBU_IMAGE:-ssbu-gym-runner:dev}
+    depends_on:
+      init-volumes: {condition: service_completed_successfully}
     restart: unless-stopped
-    user: "${UID:-1000}:${GID:-1000}"          # must be able to write the recomp's build-linux/cache and userdata
-    ipc: private                               # its OWN /dev/shm: the game's ssbu_*.bin files stay inside
+    user: "${SSBU_UID:-1000}:${SSBU_GID:-1000}" # must be able to read TOKENS; bash's UID is not exported, hence SSBU_
+    init: true                                  # reaps the game's processes (a zombie ssbu_native looks "running")
+    stop_signal: SIGINT                         # `serve` shuts down cleanly on it
+    stop_grace_period: 30s
+    ipc: private                                # its OWN /dev/shm: the game's ssbu_*.bin files stay inside
+    shm_size: 256m
+    mem_limit: ${SSBU_MEM_LIMIT:-12g}           # the game alone takes about 8 GB
+    oom_score_adj: 500                          # if the machine runs out of memory, the runner goes first
     network_mode: bridge
-    ports: ["127.0.0.1:8080:8080"]             # localhost only; put a TLS proxy / tunnel in front
-    gpus: all                                  # NVIDIA container toolkit; the game renders with Vulkan
+    ports: ["127.0.0.1:${SSBU_PORT:-8080}:8080"]  # localhost only; put a TLS proxy / tunnel in front
+    gpus: all                                   # NVIDIA container toolkit; the game renders with Vulkan
     environment:
       NVIDIA_DRIVER_CAPABILITIES: all
+      SDL_AUDIODRIVER: dummy                    # no sound device in the container; the game does not need audio
+      SSBU_RECOMP_DIR: ${RECOMP}                # same path as on the host: build-linux/state.json holds absolute paths
       SSBU_RUNNER_TOKEN_FILE: /run/tokens.txt
-      SSBU_SAVE_BACKUP: ""
-    command: ["ssbu-arena", "serve", "--allow-public", "--max-video-seconds", "60", "--max-spool-gb", "5"]
+      SSBU_SAVE_BACKUP: /seed/system_data.bin   # restored before every launch; the menu walk needs the saved rulesets
+      # The game presents into Xvfb in software, so the frame rate falls with the window size (measured on an RTX 3070:
+      # 640x360 ~86 fps in a fight, 960x540 ~61, 1280x720 ~43).  The menus run at ~150 fps at 640x360, and the menu
+      # walk's button holds must match that: about menu fps / 60.  EXTRA_A: here the walk's "character select is up"
+      # log line appears while the rules screen is still loading, so it needs two more A presses first.
+      SSBU_MENU_SPEED: ${SSBU_MENU_SPEED:-2.5}
+      SSBU_MENU_EXTRA_A: ${SSBU_MENU_EXTRA_A:-2}
+    command: >-
+      ssbu-arena serve --allow-public --max-video-seconds 60 --max-spool-gb 5
+      --window ${SSBU_WINDOW:-640x360} --max-match-seconds 600 --job-timeout 900
+      ${SSBU_SERVE_ARGS:-}
     volumes:
-      - ${RECOMP:?set RECOMP to the ssbu-recomp checkout}:/recomp                   # needs write: build-linux/cache, logs
-      - ${DUMP:-/nonexistent}:${DUMP:-/nonexistent}:ro                              # if state.json points at your dump elsewhere
-      - ${TOKENS:?set TOKENS to a token file}:/run/tokens.txt:ro
-      - /usr/local/lib/libSDL3.so.0:/usr/local/lib/libSDL3.so.0:ro                  # host SDL3 build (not packaged for 24.04)
-      - runner_spool:/spool
-      - runner_home:/home/runner                                                    # the game's own save/userdata
+      - type: bind                              # play.sh, scripts/, deps/venv, the built game: read-only
+        source: ${RECOMP}
+        target: ${RECOMP}
+        read_only: true
+        bind: {create_host_path: false}
+      - *recomp-cache                           # the container's own shader cache and logs (never the host's)
+      - runner_logs:${RECOMP}/build-linux/logs
+      - type: bind                              # the dump build-linux/state.json points at
+        source: ${DUMP:?set DUMP to the game dump folder}
+        target: ${DUMP}
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${SAVE:?set SAVE to a known-good system_data.bin}
+        target: /seed/system_data.bin
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${TOKENS:?set TOKENS to a token file}
+        target: /run/tokens.txt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind                              # the host's SDL3 build (not packaged for Ubuntu 24.04)
+        source: ${SDL3_LIB:-/usr/local/lib/libSDL3.so.0}
+        target: /usr/local/lib/libSDL3.so.0
+        read_only: true
+        bind: {create_host_path: false}
+      - runner_spool:/spool                     # jobs, results, videos
+      - runner_home:/home/runner                # the game's own save/userdata, ssbu_gym logs, driver caches
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - "no-new-privileges:true"
+      - "seccomp:./seccomp.json"                # Docker's default profile + user-mode userfaultfd
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10s
+
 volumes:
   runner_spool:
   runner_home:
+  runner_cache:
+  runner_logs:

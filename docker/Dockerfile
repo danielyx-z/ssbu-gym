@@ -7,21 +7,22 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 python3-venv python3-pip git ca-certificates \
+        python3 python3-venv python3-pip git ca-certificates binutils procps \
         xvfb x11-utils xdotool ffmpeg \
         libfreetype6 libssl3 libavformat60 libavcodec60 libswscale7 libswresample4 libavutil58 \
         libgl1 libvulkan1 mesa-vulkan-drivers libopus0 libpulse0 libxkbcommon0 \
     && rm -rf /var/lib/apt/lists/*
-# a fixed non-root user (override the id with --user to match the owner of the mounted recomp checkout)
+# a fixed non-root user (override the id with --user to match the owner of the token file)
 RUN userdel -r ubuntu 2>/dev/null; useradd -m -u 1000 runner
 COPY --chown=runner pyproject.toml README.md /opt/ssbu-gym/
 COPY --chown=runner src /opt/ssbu-gym/src
 COPY --chown=runner examples /opt/ssbu-gym/examples
 COPY --chown=runner runtime /opt/ssbu-gym/runtime
 RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -e /opt/ssbu-gym
-COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod 755 /usr/local/bin/entrypoint.sh && mkdir /spool && chown runner /spool
-ENV PATH=/opt/venv/bin:$PATH LD_LIBRARY_PATH=/usr/local/lib \
+COPY docker/entrypoint.sh docker/init-volumes.sh /usr/local/bin/
+RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/init-volumes.sh && mkdir /spool && chown runner /spool
+# HOME is fixed so that any --user id works (an id without a passwd entry would get HOME=/)
+ENV HOME=/home/runner PATH=/opt/venv/bin:$PATH LD_LIBRARY_PATH=/usr/local/lib \
     SSBU_RECOMP_DIR=/recomp SSBU_RUNNER_SPOOL=/spool SSBU_RUNNER_LOCK=/tmp/ssbu_game.lock \
     SSBU_RUNNER_HOST=0.0.0.0 SSBU_RUNNER_PORT=8080 DISPLAY=:99
 USER runner

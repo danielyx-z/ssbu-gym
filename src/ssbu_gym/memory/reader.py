@@ -233,7 +233,8 @@ def main() -> int:
                     gate = None
             if gate is not None:
                 def _read():
-                    return gs.read_fighters()
+                    # the frame the game is parked at: vx/vy in game time
+                    return gs.read_fighters(frame=gate.read().blocked)
 
                 def _publish(tag, data):
                     fight_, rows_, ms_ = data

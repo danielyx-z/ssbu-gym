@@ -21,8 +21,8 @@ error, 3 incomplete or time-capped. Sending the same zip twice returns the same 
 ```bash
 python3 -c 'import secrets; print(secrets.token_urlsafe(24))' >> tokens.txt     # one token per contestant
 ssbu-arena serve --spool /var/lib/ssbu-runner --host 127.0.0.1 --port 8080 \
-    [--token-file tokens.txt --allow-public] [--opponent cpu:7 --episodes 6 --steps 900] \
-    [--max-match-seconds 180 --max-video-seconds 60 --max-spool-gb 5 --keep 48]
+    [--token-file tokens.txt --allow-public] [--opponent cpu:7 --episodes 2 --steps 9000] \
+    [--max-match-seconds 300 --max-video-seconds 60 --max-spool-gb 5 --keep 48]
 ```
 
 Flags also read `SSBU_RUNNER_SPOOL`, `_LOCK`, `_HOST`, `_PORT`, `_TOKEN_FILE`. Logs go to stderr. `DISPLAY` (default
@@ -42,14 +42,15 @@ address without both `--allow-public` and a token file.
 ### Limits (defaults)
 
 Upload 50 MB, declared unpacked size 200 MB, 5000 entries; 1 queued+running job per client (token, else IP), 20 in the queue,
-20 submissions per client per hour, 10 failed tokens per minute per address, 64 open connections. Match: wall-clock cap 180 s
-(game start-up excluded: 150 s of its own; whole job hard cap 8 min). Video: the **first 60 s** of the match, at most 50 MB;
+20 submissions per client per hour, 10 failed tokens per minute per address, 64 open connections. Match: wall-clock cap 300 s
+(game start-up excluded: 150 s of its own; whole job hard cap 10 min; the Docker compose file uses 600 s and 15 min,
+because the game is slower in the container). Video: the **first 60 s** of the match (H.264, at most 5 Mbit/s and 50 MB);
 the match continues after the video ends. Retention: finished jobs deleted after 48 h and, when the spool is over
 `--max-spool-gb`, oldest finished jobs first (never queued or running ones).
 
 ### The match cap
 
-Episodes (default 6 x 900 steps vs `cpu:7`) are played until 180 s are used. No episode starts if the longest finished
+Games (default 2 x 9000 decisions vs `cpu:7`, each ending at 3 stocks or the 5-minute clock) are played until the match cap is reached. No episode starts if the longest finished
 one says it cannot finish; the running one is stopped at the deadline. Those episodes are `time_capped`: not a policy fault,
 not void, the bot is not blamed. The result then has `complete: false, time_capped: true` and says "not rankable, dev
 feedback only". `hosted` holds `job`, `sha256`, `time_capped`, `video`, `video_reason`, `video_seconds`, `video_truncated`.
@@ -70,18 +71,41 @@ A failed or missing video never fails the job.
 
 ## Serving videos from your own machine
 
-The server speaks **plain HTTP**; TLS has to come from whatever sits in front of it. Videos are small (60 s of H.264, a few
-MB), so bandwidth is modest. Options, none of them verified here:
+The server speaks **plain HTTP**; TLS has to come from whatever sits in front of it. Videos are small: measured in the
+Docker setup (640x360), 5.5 MB for a 20 s video and 18 MB for 60 s; the encoder is capped at 5 Mbit/s (about 38 MB per
+minute at worst). Options:
 
-* **Direct, with Caddy and a domain**: Caddy as reverse proxy to `127.0.0.1:8080` with automatic certificates; needs a
-  forwarded port and a reachable address.
-* **A small VPS as reverse proxy**, reaching the home machine over a WireGuard or SSH tunnel, so the home address stays hidden.
+* **A small VPS as reverse proxy** over an outbound tunnel (recommended, below): no port opened at home, home address
+  hidden.
+* **Direct, with Caddy and a domain**: `docker/Caddyfile.example` on the same machine with `127.0.0.1:8080` as the
+  upstream; needs forwarded ports 80/443 and a reachable address.
 * **Tailscale**: only people on your tailnet (or shared nodes) can reach it; fine for a small group, not for the public.
 
-Cloudflare's free CDN/tunnel terms are said to restrict serving video; this is being checked and is not settled, so do not
-rely on it before reading their current terms.
+Cloudflare's free CDN/Tunnel terms restrict serving video; read their current terms before routing the videos through it.
 
-## systemd (text only, not tested)
+## Recommended deployment: Docker at home + a VPS as the public front door
+
+**The VPS and tunnel part is untested**: no VPS, tunnel, domain or account was set up. See "verified" below.
+
+```
+contestant --HTTPS--> VPS: Caddy :443 --> VPS 127.0.0.1:18080 ==SSH tunnel (opened from home)==> home 127.0.0.1:8080 (container)
+```
+
+1. Home: start the runner as in `docs/DOCKER.md` (it listens on `127.0.0.1:8080` only).
+2. VPS: point a DNS name at it, open ports 80 and 443 (and SSH), install Caddy, copy `docker/Caddyfile.example` to
+   `/etc/caddy/Caddyfile` and set the name (edit it, or `SSBU_DOMAIN` in Caddy's environment); `systemctl reload caddy`.
+3. VPS: `useradd -m -s /usr/sbin/nologin tunnel`, and put the home machine's public key in its `authorized_keys` with the
+   restrictions written in `docker/ssbu-tunnel.service.example` (that key can only open that one port).
+4. Home: copy `docker/ssbu-tunnel.service.example` to `/etc/systemd/system/ssbu-tunnel.service`, change the `CHANGEME`s
+   and the VPS name, `systemctl enable --now ssbu-tunnel`.
+5. Check from outside: `curl https://bots.example.org/healthz`, then give each contestant one token:
+   `ssbu-arena submit mybot --server https://bots.example.org --token-file token --wait`.
+
+A new token needs a restart of the runner (`docker compose ... restart runner`). Behind the proxy every request comes from
+one address, so keep the token file (per-client limits are then per token). Caddy has no rate limiting built in; add a
+plugin or the VPS firewall if you expect abuse.
+
+## Without Docker: systemd (not tested)
 
 ```ini
 [Unit]
@@ -96,39 +120,17 @@ NoNewPrivileges=yes
 WantedBy=multi-user.target
 ```
 
-## What is and is not verified
+## What is and is not verified (2026-12-01)
 
-Verified offline (`tests/test_runner.py`, `test_record.py`, `test_match_deadline.py`): every limit and hostile input above,
-the worker with fake game/recorder/clock and real sandboxed bots, the recorder against a fake `ffmpeg`, the full
-server + worker + `submit` loop on 127.0.0.1. **Not verified:** the real game under the runner, real `x11grab` capture,
-real `h264_nvenc`/`libx264` output, window location with `xdotool`, the 150 s start-up timeout against a real hung game,
-behaviour behind a proxy or in a container, and anything about a public deployment.
-
-## Recommended deployment: Docker + a free VPS as the public front door
-
-On one machine, run the runner in the container from `docs/DOCKER.md` (private `/dev/shm`, so it cannot collide with a game
-you run yourself). Do not open a port at home. Instead your machine makes an outbound tunnel to a small free VPS that
-terminates TLS:
-
-```
-contestant --HTTPS--> VPS (Caddy) <--reverse SSH / WireGuard tunnel-- your machine (runner on 127.0.0.1:8080)
-```
-
-On the VPS, a `Caddyfile` such as:
-
-```
-bots.example.org {
-    request_body { max_size 50MB }
-    reverse_proxy 127.0.0.1:18080
-}
-```
-
-and from your machine (keeps retrying; use a key that can only open this port):
-
-```bash
-autossh -M 0 -N -R 127.0.0.1:18080:127.0.0.1:8080 tunnel@vps.example.org
-```
-
-Caddy gets its certificate automatically. Add per-IP rate limiting with a Caddy rate-limit plugin if you expect abuse.
-Not verified: this exact setup, and the current terms of any free VPS or tunnel provider; check them before relying on one.
-Cloudflare's free CDN/Tunnel terms restrict serving video, so do not route the match videos through it.
+* Offline tests (`tests/test_runner.py`, `test_record.py`, `test_match_deadline.py`, `test_docker_*.py`): the limits and
+  hostile inputs above, the worker with fake game/recorder/clock and real sandboxed bots, the recorder against a fake
+  `ffmpeg`, the server + worker + `submit` loop on 127.0.0.1.
+* With the real game, in Docker (`docs/DOCKER.md`): `submit --wait` end to end, `x11grab` capture, `h264_nvenc`, window
+  location with `xdotool`, two jobs in one container, kill and restart during a job.
+* `docker/Caddyfile.example`: `caddy validate` and `caddy fmt` clean (Caddy 2.11.9). Its proxy block, served as plain HTTP
+  on loopback in front of the real container: `/healthz`, a video download (identical bytes), a Range request, and an
+  upload over the size limit being refused.
+* The tunnel unit: `systemd-analyze verify` printed nothing about it. **Never connected.**
+* **Not verified:** the real game under a bare-metal (non-Docker) runner, `libx264` fallback with the real game, the
+  start-up timeout against a really hung game, HTTPS/certificates, the SSH tunnel and its key restrictions, any VPS,
+  load from several contestants, running for days.

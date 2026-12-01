@@ -331,6 +331,16 @@ class AdmissionTest(unittest.TestCase):
             with self.subTest(**kw), self.assertRaises(runner.RunnerError):
                 runner.Config(**kw)
 
+    def test_defaults_fit_the_three_stock_five_minute_rules(self):
+        from ssbu_gym import rules
+        c = runner.Config(spool=tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, c.spool, True)
+        self.assertEqual((c.episodes, c.steps, c.max_match_seconds, c.job_timeout, c.max_video_seconds),
+                         (2, rules.GAME_STEPS, 300.0, 600.0, 60.0))
+        full_game = rules.GAME_STEPS / 90.0 + 3.0               # ~90 decisions/s at speed 4, plus the reset
+        self.assertGreaterEqual(c.max_match_seconds, c.episodes * full_game * 1.4)   # two full games, with slack
+        self.assertGreaterEqual(c.job_timeout, c.startup_timeout + c.max_match_seconds)
+
 
 # -- the worker -----------------------------------------------------------------------------------
 @NEEDS_SANDBOX
@@ -348,7 +358,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(res["format"], arena.RESULT_FORMAT)
         self.assertEqual(res["hosted"], {"job": job.id, "sha256": job.sha256, "time_capped": False, "video": True,
                                          "video_reason": "", "video_seconds": 60.0,
-                                         "video_truncated": True, "max_match_seconds": 180.0})
+                                         "video_truncated": True, "max_match_seconds": 300.0})
         self.assertTrue(res["complete"])
         self.assertEqual(res["summary"]["faults"], {"a": 0, "b": 0})
         self.assertFalse(res["rankable"])
@@ -503,7 +513,7 @@ class WorkerTest(unittest.TestCase):
 
     def test_the_three_minute_cap_with_a_fake_clock_does_not_blame_the_bot(self):
         clock = FakeClock()
-        r = Rig(self, clock=clock, episodes=10, steps=100)
+        r = Rig(self, clock=clock, episodes=10, steps=100, max_match_seconds=180.0)
         r.costs = [0.2, 0.2, 5.0]                               # 20 s, 20 s, then 5 s a step
         job = self.run_job(r, open(starter_zip(r.dir), "rb").read())
         self.assertEqual(job.status, "done", job.message)
@@ -522,7 +532,7 @@ class WorkerTest(unittest.TestCase):
         self.assertTrue(res["hosted"]["video"])                 # the video of what was played is still kept
 
     def test_an_episode_that_cannot_finish_before_the_cap_is_not_started(self):
-        r = Rig(self, clock=FakeClock(), episodes=10, steps=100)
+        r = Rig(self, clock=FakeClock(), episodes=10, steps=100, max_match_seconds=180.0)
         r.costs = [1.0]                                         # 100 s per episode
         job = self.run_job(r, open(starter_zip(r.dir), "rb").read())
         res = r.result(job)
@@ -887,7 +897,7 @@ class HttpTest(unittest.TestCase):
             a = ap.parse_args(["serve"])
             self.assertEqual((a.spool, a.lock, a.host, a.port, a.token_file),
                              ("/data", "/lock/game.lock", "0.0.0.0", 9001, "/run/tokens"))
-            self.assertEqual((a.max_video_seconds, a.max_spool_gb, a.max_match_seconds), (60, 5, 180))
+            self.assertEqual((a.max_video_seconds, a.max_spool_gb, a.max_match_seconds), (60, 5, 300))
             self.assertEqual(ap.parse_args(["serve", "--port", "1"]).port, 1)       # a flag wins
 
     def test_range_parsing(self):
@@ -933,7 +943,8 @@ class FullStackTest(unittest.TestCase):
         self.assertTrue(res["hosted"]["video"])
         self.assertEqual(res["competitors"]["a"]["name"], "starter-rushdown")
         self.assertEqual(open(os.path.join(out, "video.mp4"), "rb").read(), VIDEO)
-        self.assertIn("episode 1:", text)
+        self.assertIn("game 1:", text)
+        self.assertIn("games: you 0", text)
         self.assertIn("video: " + os.path.join(out, "video.mp4"), text)
         self.assertIn("dev feedback only", text)
         self.assertIn("policy faults: 0", text)

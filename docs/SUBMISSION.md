@@ -40,14 +40,14 @@ is refused before it is unpacked).
 class Policy:
     def __init__(self):            # no arguments; load files relative to this file
         ...
-    def reset(self):               # start of every episode: clear all memory
+    def reset(self):               # start of every game (episode): clear all memory
         ...
     def act(self, state: dict):    # once per decision; return an action
         ...
 ```
 
 * `Policy()` is built once per match. Load weights in `__init__`, not in `act`.
-* `reset()` is called before every episode. Anything that carries over (a
+* `reset()` is called before every game (one game is one episode). Anything that carries over (a
   recurrent state, "last action", counters) **must be cleared here**.
 * `act()` is called once per decision. A decision is **2 game frames (30 per
   second of game time)**. The game waits for you, so a slow policy does not make
@@ -71,8 +71,8 @@ If you want randomness, seed it in `reset()` (`np.random.default_rng(seed)`).
 | `side` | 0 or 1: which player you are. Do not rely on it for the map: the stage is symmetric, positions are world `x`, and `dx`/`facing_rel` are already relative. |
 | `frame_skip` | game frames per decision (2) |
 | `projectiles` | weapons, items and stage objects, nearest first (max 32): `pool`, `category` (`weapon`/`item`/`enemy`/`stage`), `kind`, `name` (the game's: `samus_cshot`, `linkbomb`...), `owner` (`self`/`opponent`/`none`), `owner_source`, `x`, `y`, `dx`, `dy`, `vx`, `vy`, `age`, `status`, and `hitboxes` (live ones: `id`, `x`, `y`, `damage`, `size`, `angle`, `kbg`, `fkb`, `bkb`). See `docs/ENVIRONMENT.md`. |
-| `score` | this episode from your side: `dealt`, `taken`, `kos`, `deaths`, `score` |
-| `step`, `max_steps` | decisions taken so far, and the episode length |
+| `score` | this game from your side: `dealt`, `taken`, `kos` (opponent stocks taken), `deaths` (your stocks lost), `score` (the tiebreak, section 6), `stocks_left`, `percent` (your damage now) |
+| `step`, `max_steps`, `time_left` | decisions taken so far in this game, the game clock (9000 = 5 minutes), and the decisions left on it (`max_steps - step`) |
 
 The whole shape is defined in `ssbu_gym/state_schema.py` (`python -m ssbu_gym.state_schema` prints it;
 `check_state(state)` verifies a state, and the live tests run it on real game states).
@@ -95,9 +95,10 @@ Fighter fields (`state["self"]["x"]`):
 | `shield`, `hitstun` | derived from the status id |
 | `dx`, `dy`, `facing_rel` | opponent minus self; `facing_rel` +1 when the opponent is in front |
 | `dist_to_blast` | distance to the nearest blast zone |
-| `is_on_rebirth` | on the revival platform |
+| `is_on_rebirth` | on the revival platform (after losing a stock) |
+| `stocks_left` | stocks this fighter has left in the game: 3 at the start, one less after each death; the game ends when one reaches 0. Counted by the arena (section 6), so it is exact. |
 | `buttons`, `stick_x`, `stick_y`, `cstick_x`, `cstick_y`, `trigger` | the fighter's current controller input (yours **and** the opponent's) |
-| `stock` | **unreliable**: it often reads -1. Count deaths from `action_state` 181/470 instead. |
+| `stock` | the game's raw field: **not a count** (it reads -1, 0 or 3 whatever happened). Use `stocks_left`. |
 
 Also in each fighter dict: `character`, the internal name (`state["opponent"]["character"]`
 is the opponent's). Not in the state: intangibility as a flag (the state name tells a dodge
@@ -129,8 +130,8 @@ event rules.
 
 | | |
 |---|---|
-| Decision budget | 250 ms per `act()`. A decision that is late is replaced by a neutral action and counted. More than 10% of an episode's decisions late is a fault (below). |
-| Episode length | 900 decisions (30 s of game time) by default (`ssbu-arena run --steps`; pinned in the tournament manifest) |
+| Decision budget | 250 ms per `act()`. A decision that is late is replaced by a neutral action and counted. More than 10% of a game's clock (900 of 9000 decisions) late is a fault (below). |
+| Game length | at most 9000 decisions (the 5-minute clock); less when a fighter loses its 3rd stock. `ssbu-arena run --steps` changes the clock for testing (the result then says `"standard": false`); the tournament manifest pins 9000. A full game takes about 100 s of wall clock at speed 4 with a fast policy. |
 | Size | 200 MB |
 | Dependencies | numpy and ssbu-gym are present. Anything else must be in your zip. `requires` is informational for now: nothing installs packages for you. |
 | Network and files | The tournament runs your policy in a separate sandboxed process (`ssbu_gym.sandbox`: Landlock + seccomp, Linux 6.7+). It can read only its own submission folder and Python's libraries; it cannot write files, open sockets, read `/dev/shm` or other processes' memory, or exec. Memory is capped (4 GB) and each call has a hard 10 s limit. Write your policy so it only reads files in its own submission folder. |
@@ -139,24 +140,44 @@ event rules.
 
 ## 6. How a match is scored
 
-* **Character:** both players are Donkey Kong on Final Destination (`stage=end`),
-  items and hazards off, 255 stocks and a 999-minute timer, so the episode length
-  is what ends a match. *(The mirror rule is the current plan, not yet confirmed.)*
-* **Per episode** from your side:
-  `score = damage dealt − damage taken + 500 × (opponent deaths − your deaths)`
-* A **match** is several episodes. Between two policies **sides alternate** every
-  episode and each seed is played on both sides, so a policy that only works on
-  one side or one seed gains nothing. (Against the CPU you are always player 1.)
-  Your match score is the sum; the higher score wins.
-* **A policy fault ends the episode.** A fault is: `act()` or `reset()` raises, the sandbox process dies,
+The rules are in one place, `ssbu_gym/rules.py`; this section is its prose version.
+
+* **Set-up:** both players are Donkey Kong on Final Destination (`stage=end`), items and hazards off,
+  **3 stocks, 5 minutes**. *(The mirror rule is the current plan, not yet confirmed.)* The game's own rule is left
+  wide (`stock=255,time=999`) and the arena enforces the 3-stock / 5-minute rule in Python: with the real rule in the
+  game, its results screen ends the fight and the in-fight reset between games is refused. The HUD shows 255 stocks;
+  the score and `stocks_left` / `time_left` are the tournament's.
+* **A game** (one episode) starts with both fighters at their spawn points with 3 stocks and 0 %. It ends at the
+  first of:
+  * a fighter loses its **3rd stock** (`end_reason: "stocks"`), on the decision it dies;
+  * the **5-minute clock** runs out: 9000 decisions after the start (`"time"`);
+  * the game ends the fight by itself (`"game_end"`). With the game's own rule set wide this means something broke:
+    a match does not score it, it restarts the game and replays the game with the same seed (void after repeated
+    failures).
+
+  Stocks are counted by the arena: a death is your fighter entering a KO status (181 or 470), so
+  `stocks_left = 3 - deaths`. The game's own `stock` field is not used (it is not a count).
+* **Who wins a game:** more stocks left wins. With equal stocks (the clock ran out) the lower damage percent wins
+  (compared to 0.1 %). Still equal, or both fighters lost their last stock on the same decision: a draw. This is
+  Smash's own timed stock rule, without sudden death.
+* **A match** is several games. Each game gives points: **win 1, draw ½, loss 0**. More points wins the match. With
+  equal points the **tiebreak** decides: the sum over the games of
+  `damage dealt − damage taken + 500 × (opponent deaths − your deaths)` (minus 500 per fault, below). Equal
+  tiebreak too: a draw. The tiebreak score is also reported per game as a diagnostic (`score`).
+* Between two policies **sides alternate** every game and each seed is played on both sides, so a policy that only
+  works on one side or one seed gains nothing. (Against the CPU you are always player 1.)
+* **A policy fault loses the game.** A fault is: `act()` or `reset()` raises, the sandbox process dies,
   a call takes over 10 s, the action is invalid (wrong shape, NaN or infinite values), or more than 10% of
-  the episode's decisions are late. The episode is recorded with the error and who faulted, the opponent is
-  not credited (its score stays as it stood), and the faulting side loses 500 points (one stock), so
-  crashing on purpose never beats playing on. The next episode starts with a fresh policy process.
+  the game's clock is late decisions. The game ends there, is recorded with the error and who faulted, and is a
+  **win for the opponent** whatever the stocks were (`decided_by: "fault"`). The faulting side also loses 500
+  tiebreak points (one stock) and the opponent's tiebreak is not credited (it stays as it stood), so crashing on
+  purpose never beats playing on. The next game starts with a fresh policy process.
 * **A game failure is not your fault.** If the game dies or a reset is refused, the arena restarts the game
-  and replays the same episode (same seed, up to 2 times). An episode that still cannot be played is *void*:
+  and replays the same game (same seed, up to 2 times). A game that still cannot be played is *void*:
   not scored, and the whole result is marked `complete: false` and must not be used for ranking.
 * Playing against the CPU uses level 7 unless the event says otherwise.
+* Results are not yet bit-for-bit repeatable on the live game (the determinism work is in progress), which is one
+  more reason a match is several games.
 
 ## 7. Check it without a game
 
@@ -195,9 +216,9 @@ from ssbu_gym import duel, launch, match, submission
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:
     mine = submission.load_policy("my_submission")
     result = match.play_match(mine, duel.CPU(7),
-                              lambda players: game.make_duel(players, max_steps=900),
-                              episodes=5, seed=0)
-    print(result.summary())
+                              lambda players: game.make_duel(players),   # 3 stocks, 9000 decisions
+                              episodes=4, seed=0)
+    print(result.summary())          # games won, points, winner, tiebreak totals
 ```
 
 Against another policy, either side is a policy or `duel.CPU(level)`:
@@ -206,11 +227,12 @@ Against another policy, either side is a policy or `duel.CPU(level)`:
 with launch.Game(launch.DUEL_MATCH, speed=4) as game:      # two human fighters
     a = submission.load_policy("my_submission")
     b = submission.load_policy("examples/dk_bc")
-    result = match.play_match(a, b, lambda players: game.make_duel(players, max_steps=900),
-                              episodes=6, seed=0)
+    result = match.play_match(a, b, lambda players: game.make_duel(players),
+                              episodes=4, seed=0)
 ```
 
-Sides alternate every episode with the same seeds. Use `SOLO_MATCH` for the CPU.
+Sides alternate every game with the same seeds. Use `SOLO_MATCH` for the CPU. For a quick test pass
+`max_steps=900` (30 s on the clock) to `make_duel`; the tournament plays the full 9000.
 
 ## 9. Using the sample as a base
 

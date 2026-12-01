@@ -2,7 +2,7 @@
 
     POST /submit                    body = the zip (Content-Length required, size capped before reading)
     GET  /jobs/<id>                 status JSON
-    GET  /jobs/<id>/result.json     the result (ssbu-arena-result-v1 plus a "hosted" block)
+    GET  /jobs/<id>/result.json     the result (ssbu-arena-result-v2 plus a "hosted" block)
     GET  /jobs/<id>/video.mp4       the match video (Range supported)
     GET  /healthz
 

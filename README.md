@@ -56,17 +56,22 @@ Put it in a folder with a `submission.json`, and that folder is a submission.
 | Character | **Donkey Kong, mirror match** (both sides). This is the current plan and is *not final*; the organiser announces it. The engine can run 18 characters (Mario, Link, Samus, Pikachu, R.O.B., Cloud, Ganondorf, Roy, Fox, Sheik, Mega Man, Snake, Peach, Diddy Kong, Toon Link, Villager, Donkey Kong, Falco, checked on the game), but `submission.json`'s `character` should say `"donkey"` unless the event says otherwise. |
 | Stage | **Final Destination only** (`stage=end`): flat, no platforms, ledges at x = ±83.6, no hazards |
 | Items, hazards | off |
-| Stocks, timer | 255 stocks and 999 minutes: the episode length ends a match, not a last stock |
-| Episode | 900 decisions = 30 s of game time; a decision is 2 game frames (30 per second); the game waits for your bot |
+| Game | **3 stocks, 5 minutes.** One game is one episode. It ends when a fighter loses its 3rd stock or when the 5-minute clock runs out (9000 decisions); a decision is 2 game frames (30 per second); the game waits for your bot |
+| Who wins a game | more stocks left; equal stocks (at the clock): lower damage %; still equal: a draw |
+| Match | several games; game points win 1, draw ½. More points wins; equal points: the higher tiebreak total `damage dealt − damage taken + 500 × (opponent deaths − your deaths)` |
 | Opponent | the level-7 CPU, or another submission. Against another bot, sides alternate and every seed is played on both sides |
-| Score | `damage dealt − damage taken + 500 × (opponent deaths − your deaths)`; higher match total wins |
-| Limits | 250 ms per decision (more than 10 % late in an episode is a fault); 10 s hard limit per call; 200 MB, 5000 files; 4 GB memory |
+| Limits | 250 ms per decision (more than 10 % of a game's decisions late is a fault); 10 s hard limit per call; 200 MB, 5000 files; 4 GB memory |
 | Sandbox | numpy and `ssbu_gym` only; no network, no file writes, no new processes |
-| Faults | a crash, bad action (NaN, wrong shape), hang or too many late decisions ends the episode and costs 500 points |
+| Faults | a crash, bad action (NaN, wrong shape), hang or too many late decisions **loses the game** (and costs 500 tiebreak points) |
 | Buttons | A B X Y L R ZL ZR PLUS MINUS DPAD_L DPAD_R. **L/R are grab, ZL/ZR shield**, PLUS is ignored |
-| Not exact | live results are not bit-for-bit repeatable (the CPU keeps state between episodes); match totals are what count |
+| Not exact | live results are not bit-for-bit repeatable yet (the CPU keeps state between games; the determinism work is not finished); match results over several games are what count |
 
-Full details: [`docs/SUBMISSION.md`](docs/SUBMISSION.md) sections 4 to 6.
+Stocks are counted by the arena from deaths (the game's own `stock` field is not a count); a bot reads
+`state["self"]["stocks_left"]`, `state["opponent"]["stocks_left"]` and `state["time_left"]`. The rules live in one
+module, `ssbu_gym/rules.py`. The match string leaves the game's own rule wide (255 stocks / 999 minutes) on purpose:
+with `stock=3,time=5` the game ends the fight itself at the results screen and the in-fight reset between games is
+refused. The tournament rule is enforced by the arena, so the HUD showing 255 does not change the score.
+Full details: [`docs/SUBMISSION.md`](docs/SUBMISSION.md) sections 3 to 6.
 
 ## Documents
 
@@ -87,7 +92,8 @@ src/ssbu_gym/
   memory/     the state block layout and the reader
   input/      reset client, lockstep gate, pads
   launch.py   start the game and reader, walk the menus
-  duel.py     two-player play: policies, ego state, scoring
+  rules.py    the tournament rules in one place: 3 stocks, 5 minutes, who wins a game and a match
+  duel.py     two-player play: policies, ego state, stock count, game end
   match.py    a series of episodes
   submission.py  load and validate a submission
   participant.py init / check / pack (what `ssbu-arena init|check|pack` run)
@@ -112,7 +118,7 @@ Licence: MIT.
 ```
 ssbu-arena validate my_submission
 ssbu-arena doctor
-ssbu-arena run my_submission --opponent cpu:7 --episodes 10   # or --opponent other_submission
+ssbu-arena run my_submission --opponent cpu:7 --episodes 4    # 4 games; or --opponent other_submission
 ```
 
 Submissions run sandboxed (no network, no writes, no new processes, no access to the game's memory) unless `--no-sandbox`;
@@ -120,8 +126,11 @@ this includes `validate`, which used to import the submission in the host proces
 
 `run` exit codes: 0 complete, 1 the submission failed validation, 2 bad setup (bad option, no sandbox, bad spec),
 3 incomplete (an episode could not be played even after restarting the game, or the run was interrupted). `--out` writes
-a `ssbu-arena-result-v1` JSON: both competitors' names and content hashes, every episode (seed, side, scores,
-faults, late decisions, replays), and `complete`.
+a `ssbu-arena-result-v2` JSON: the rules, both competitors' names and content hashes, every game (seed, side, who won
+and how, stocks left, damage, tiebreak scores, faults, late decisions, replays), the match summary (games won, points,
+winner and whether games or the tiebreak decided it) and `complete`. `arena.read_result` also reads old v1 files
+(the development rules: 255 stocks, 900-decision episodes, winner by score). A full game takes about 100 s at speed 4
+when it goes the distance, so the default of 4 games is about 7 minutes at most.
 
 Bigger game window: `launch.Game(..., window=(1600, 900))` or `ssbu-arena run ... --window 1600x900` (writes a private graphics.ini copy; the game's own is untouched; checked live).
 
@@ -133,7 +142,7 @@ The sample submission `examples/dk_bc` is the project's first behavioural clone 
 
 * `examples/starter/`: a 30-line hand-written submission folder (`submission.json` + `policy.py`). Copy it and edit.
 * `examples/dk_bc/`: a behaviour-cloned recurrent policy (numpy only), the full-size example.
-* `examples/run_local.py <submission> [other submission]`: plays a submission on the real game against the CPU or another policy and prints the scores.
+* `examples/run_local.py <submission> [other submission]`: plays one game of a submission on the real game against the CPU or another policy and prints who won.
 * `examples/probe_objects.py <character>`: lists the projectile/item kinds a character makes (for mapping new ones).
 
 Other characters and the unlocked save: see "Characters, the unlocked save and projectiles" in `docs/ENVIRONMENT.md`.

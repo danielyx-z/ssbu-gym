@@ -26,8 +26,10 @@ MAX_SECONDS = 60                   # the video is the first minute of the match
 SAFETY_SECONDS = 5                 # ffmpeg's own hard stop (-t) is the limit plus this
 MAX_BYTES = 50 * 1024 * 1024       # ffmpeg stops writing there (-fs); a bigger file is discarded (60 s is a few MB)
 FALLBACK_REGION = (0, 0, 1280, 720)    # (x, y, width, height) when the window cannot be located
-X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
-NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]
+# constant quality with a bit-rate ceiling: 60 s stay under ~38 MB, so a busy 720p match cannot run into MAX_BYTES
+CAP = ["-maxrate", "5M", "-bufsize", "10M"]
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", *CAP]
+NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23", "-b:v", "0", *CAP]
 
 
 @dataclass

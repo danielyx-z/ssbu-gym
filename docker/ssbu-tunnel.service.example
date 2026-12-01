@@ -1,0 +1,29 @@
+# On the HOME machine (the one running the runner): an outbound SSH tunnel to the VPS, so that no port is opened at
+# home.  Copy to /etc/systemd/system/ssbu-tunnel.service, change User=, the key path and the VPS name, then
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ssbu-tunnel
+#
+# On the VPS, a user that can do nothing but this (useradd -m -s /usr/sbin/nologin tunnel) and in its
+# ~/.ssh/authorized_keys, one line:
+#   restrict,port-forwarding,permitlisten="127.0.0.1:18080",permitopen="none:1" ssh-ed25519 AAAA... ssbu-tunnel
+# The key (ssh-keygen -t ed25519 -f /home/CHANGEME/.ssh/ssbu_tunnel -N "") is used for nothing else.  Connect once by
+# hand first (or ssh-keyscan and CHECK the fingerprint) so the VPS is in known_hosts: the unit never accepts a new one.
+
+[Unit]
+Description=Reverse SSH tunnel: VPS 127.0.0.1:18080 -> local ssbu-gym runner
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=CHANGEME
+ExecStart=/usr/bin/ssh -N -T \
+    -i /home/CHANGEME/.ssh/ssbu_tunnel -o IdentitiesOnly=yes -o BatchMode=yes \
+    -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
+    -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
+    -R 127.0.0.1:18080:127.0.0.1:8080 tunnel@vps.example.org
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

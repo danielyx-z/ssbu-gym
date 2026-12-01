@@ -8,7 +8,9 @@
     python -m ssbu_gym.arena doctor
     python -m ssbu_gym.arena manifest write|check FILE
     python -m ssbu_gym.arena run SUBMISSION [--opponent cpu:7 | OTHER_SUBMISSION]
-                                 [--episodes 10] [--seed 0] [--out result.json]
+                                 [--episodes 4] [--seed 0] [--out result.json]
+
+A game (episode) is 3 stocks, 5 minutes; see ``ssbu_gym.rules``.
 
 A competitor is a submission folder or zip, or ``cpu:<level>``.  Submissions run
 in the sandbox (``ssbu_gym.sandbox``) unless ``--no-sandbox``.  ``run`` starts the
@@ -23,9 +25,12 @@ import shutil
 import sys
 import time
 
-from ssbu_gym import duel, launch, manifest, match, participant, runner_cli, runtime, sandbox, submission
+from ssbu_gym import duel, launch, manifest, match, participant, rules, runner_cli, runtime, sandbox, submission
 
-EPISODE_STEPS = 900       # decisions per episode (30 s of game time); pinned in the manifest
+#: decisions per game: the 5-minute clock (rules.GAME_STEPS = 9000); pinned in the manifest
+EPISODE_STEPS = rules.GAME_STEPS
+#: games per ``ssbu-arena run`` by default (even, so both sides play every seed against another bot)
+DEFAULT_GAMES = 4
 
 
 def competitor(spec: str, use_sandbox: bool):
@@ -113,8 +118,64 @@ def doctor() -> int:
     return 1 if bad else 0
 
 
-RESULT_FORMAT = "ssbu-arena-result-v1"
+#: v2 (3-stock rules): adds per-game ``result``/``decided_by``, ``summary.games``/``points``/``decided_by``,
+#: ``rules``; ``summary.winner`` is decided by games first.  v1 files (development rules: winner by score) are
+#: still read by :func:`read_result`.
+RESULT_FORMAT = "ssbu-arena-result-v2"
+RESULT_FORMATS = ("ssbu-arena-result-v1", RESULT_FORMAT)
 EXIT_OK, EXIT_BAD_SUBMISSION, EXIT_BAD_SETUP, EXIT_INCOMPLETE = 0, 1, 2, 3
+
+
+def read_result(doc: dict) -> dict:
+    """A result file (v1 or v2) as a v2 dict: a v1 file (development rules, no game results) gets
+    ``games``/``points``/``decided_by`` derived from its scores, and is marked ``"rules": "v1-development"``."""
+    fmt = doc.get("format")
+    if fmt not in RESULT_FORMATS:
+        raise ValueError(f"not an ssbu-arena result: format {fmt!r}")
+    if fmt == RESULT_FORMAT:
+        return doc
+    out = dict(doc, format=RESULT_FORMAT, rules="v1-development")
+    s = dict(out.get("summary") or {})
+    eps = []
+    for e in out.get("episodes") or []:
+        e = dict(e)
+        if not e.get("void"):
+            w = ("a" if e["a"]["score"] > e["b"]["score"] else "b" if e["b"]["score"] > e["a"]["score"] else "draw")
+            e.setdefault("result", w)
+            e.setdefault("decided_by", "score")
+        eps.append(e)
+    out["episodes"] = eps
+    s.setdefault("games", {k: sum(1 for e in eps if e.get("result") == w) for k, w in
+                           (("a", "a"), ("b", "b"), ("draws", "draw"))})
+    s.setdefault("decided_by", "score" if s.get("winner") else None)
+    out["summary"] = s
+    return out
+
+
+def game_line(e) -> str:
+    """One line per game for ``run``'s output (``episode N:``: scripts wait for that prefix; an episode is a game)."""
+    if e.void:
+        return (f"episode {e.index + 1}: seed {e.seed}  VOID (game/infrastructure failure after "
+                f"{e.infra_retries} retries): {e.error}")
+    won = {"a": "A wins", "b": "B wins", "draw": "draw"}.get(e.result or "", "?")
+    how = "" if e.decided_by in (None, "draw") else f" ({e.decided_by})"
+    return (f"episode {e.index + 1}: seed {e.seed} A on side {e.a_side + 1}  {won}{how}  "
+            f"stocks A {e.a.get('stocks_left', '?')} B {e.b.get('stocks_left', '?')}  "
+            f"damage A {e.a.get('percent', 0):.0f}% B {e.b.get('percent', 0):.0f}%  "
+            f"tiebreak A {e.a['score']:+.1f} (dealt {e.a['dealt']:.0f} taken {e.a['taken']:.0f} "
+            f"KO {e.a['kos']} died {e.a['deaths']}) B {e.b['score']:+.1f}  "
+            f"{e.steps} decisions, {e.end_reason}"
+            + (f"  [replayed {e.infra_retries}x after a game failure]" if e.infra_retries else "")
+            + (f"  POLICY FAULT ({e.fault.upper()}): {e.error}" if e.fault else "")
+            + (f"  late {e.late}" if any(e.late) else ""))
+
+
+def match_line(s: dict) -> str:
+    """The match outcome line (``summary`` of a MatchResult)."""
+    g = s["games"]
+    return (f"games A {g['a']} B {g['b']} draws {g['draws']}  (points A {s['a']['points']:g} B {s['b']['points']:g}; "
+            f"tiebreak A {s['a']['score']:+.1f} B {s['b']['score']:+.1f})  winner: "
+            + (f"{s['winner'].upper()} (on {s['decided_by']})" if s["winner"] else "draw"))
 
 
 def _fingerprint(spec: str) -> dict:
@@ -194,17 +255,7 @@ def run(args) -> int:
 
         def show(e):
             episodes.append(e)
-            if e.void:
-                print(f"episode {e.index + 1}: seed {e.seed}  VOID (game/infrastructure failure after "
-                      f"{e.infra_retries} retries): {e.error}")
-                return
-            print(f"episode {e.index + 1}: seed {e.seed} A on side {e.a_side + 1}  "
-                  f"A {e.a['score']:+.1f} (dealt {e.a['dealt']:.0f} taken {e.a['taken']:.0f} "
-                  f"KO {e.a['kos']} died {e.a['deaths']})  B {e.b['score']:+.1f}  "
-                  f"{e.steps} steps, {e.end_reason}"
-                  + (f"  [replayed {e.infra_retries}x after a game failure]" if e.infra_retries else "")
-                  + (f"  POLICY FAULT ({e.fault.upper()}): {e.error}" if e.fault else "")
-                  + (f"  late {e.late}" if any(e.late) else ""))
+            print(game_line(e))
 
         def infra(exc):
             infra_errors.append(f"{type(exc).__name__}: {exc}")
@@ -229,18 +280,18 @@ def run(args) -> int:
     out = {"format": RESULT_FORMAT, "a": args.submission, "b": args.opponent,
            "competitors": {"a": _fingerprint(args.submission), "b": _fingerprint(args.opponent)},
            "seed": args.seed, "steps_per_episode": args.steps, "episodes_requested": args.episodes,
+           "rules": dict(rules.RULES, game_steps=args.steps, standard=args.steps == rules.GAME_STEPS),
            "sandbox": use_box, "fault_penalty": match.FAULT_PENALTY,
-           "score_formula": "dealt - taken + 500 * (kos - deaths); a policy fault costs one more stock (500)",
+           "score_formula": rules.SCORE_FORMULA,
            "seconds": round(time.time() - t0), "complete": complete, "fatal": fatal,
            "infra_errors": infra_errors, "summary": summary,
            "episodes": [e.__dict__ for e in res.episodes]}
     s = summary
-    print(f"\nA {s['a']['score']:+.1f}  B {s['b']['score']:+.1f}  winner: {s['winner'] or 'draw'}  "
-          f"({s['episodes']}/{args.episodes} episodes, {out['seconds']} s)")
+    print(f"\n{match_line(s)}  ({s['episodes']}/{args.episodes} games, {out['seconds']} s)")
     if s["faults"]["a"] or s["faults"]["b"]:
         print(f"policy faults: A {s['faults']['a']}, B {s['faults']['b']}")
     if not complete:
-        print(f"INCOMPLETE: {s['void_episodes']} void episode(s)"
+        print(f"INCOMPLETE: {s['void_episodes']} void game(s)"
               + (f", aborted: {fatal}" if fatal else "") + "; this result must not be used for ranking")
     if args.out:
         tmp = args.out + ".tmp"
@@ -282,8 +333,11 @@ def main(argv=None) -> int:
     r = sub.add_parser("run", help="play a match on the game")
     r.add_argument("submission")
     r.add_argument("--opponent", default="cpu:7", help="cpu:<1-9> or a submission")
-    r.add_argument("--episodes", type=int, default=10)
-    r.add_argument("--steps", type=int, default=EPISODE_STEPS, help="decisions per episode")
+    r.add_argument("--episodes", type=int, default=DEFAULT_GAMES,
+                   help=f"games to play (default {DEFAULT_GAMES}; each is {rules.STOCKS} stocks, {rules.MATCH_MINUTES} minutes)")
+    r.add_argument("--steps", type=int, default=EPISODE_STEPS,
+                   help=f"decisions on a game's clock (default {EPISODE_STEPS} = {rules.MATCH_MINUTES} min; "
+                        "another value is not the tournament's rule)")
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--out")
     r.add_argument("--no-sandbox", action="store_true")
@@ -327,7 +381,13 @@ def main(argv=None) -> int:
             json.dump(built, open(a.file, "w"), indent=1)
             print("wrote", a.file)
             return 0
-        errors, warns = manifest.check(json.load(open(a.file)))
+        try:
+            with open(a.file) as f:
+                pinned = json.load(f)
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot read the manifest {a.file}: {exc}", file=sys.stderr)
+            return EXIT_BAD_SETUP
+        errors, warns = manifest.check(pinned)
         for e in errors:
             print("FAIL", e)
         for w in warns:

@@ -7,7 +7,7 @@ It records the game version, the ssbu-recomp commit and the hash of its
 ``runtime/`` tree (the part this project patches), the hash of the built binary,
 the ``main.elf`` hash (your own dump: contestants must have the same game
 version, which the hash proves without sharing the file), the ssbu-gym version,
-and the match settings (stage, characters, decision length, episode length).
+and the match settings (stage, characters, decision length, the 3-stock / 5-minute rule, the scoring).
 ``check`` lists every difference; a built binary may differ between machines, so
 that one is only a warning.
 """
@@ -19,12 +19,14 @@ import os
 import subprocess
 
 import ssbu_gym
-from ssbu_gym import launch
+from ssbu_gym import launch, rules
 
 FORMAT = "ssbu-manifest-v1"
-SETTINGS = {"frame_skip": 2, "episode_decisions": 900,   # = arena.EPISODE_STEPS (tests keep them equal) "solo_match": launch.SOLO_MATCH,
-            "duel_match": launch.DUEL_MATCH, "speed": 4,
-            "score": "damage_dealt - damage_taken + 500 * (opponent deaths - own deaths)"}
+#: the match settings a tournament pins (``ssbu_gym.rules``); ``episode_decisions`` = arena.EPISODE_STEPS
+SETTINGS = {"frame_skip": rules.FRAME_SKIP, "episode_decisions": rules.GAME_STEPS,
+            "stocks": rules.STOCKS, "minutes": rules.MATCH_MINUTES,
+            "solo_match": launch.SOLO_MATCH, "duel_match": launch.DUEL_MATCH, "speed": 4,
+            "score": rules.SCORE_FORMULA}
 
 
 def _sha(path: str) -> str | None:

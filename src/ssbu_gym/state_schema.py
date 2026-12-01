@@ -23,9 +23,11 @@ STATE: dict[str, str] = {
     "side": "0 or 1: which player you are (positions are world coordinates, not mirrored)",
     "frame_skip": "game frames per decision (2)",
     "projectiles": "weapons and items on the stage, nearest first (at most 16): PROJECTILE dicts",
-    "score": "this episode so far, from your side: dealt, taken, kos, deaths, score",
-    "step": "decisions taken so far in this episode",
-    "max_steps": "decisions in the episode (None: no limit)",
+    "score": "this game so far, from your side: dealt, taken, kos, deaths, score (the tiebreak: dealt - taken + "
+             "500 * (kos - deaths)), stocks_left, percent",
+    "step": "decisions taken so far in this game",
+    "max_steps": "decisions on the game clock (9000 = 5 minutes; None: no limit)",
+    "time_left": "decisions left on the game clock: max_steps - step (None: no limit)",
 }
 
 # the 32 fields the game exports for a fighter (``raw_flags`` and ``pad`` are bookkeeping),
@@ -41,6 +43,9 @@ FIGHTER["hitlag"] = "hitlag (freeze) frames left after a hit landed or was taken
 FIGHTER["motion"] = "animation name ('attack_11', 'special_hi'...) or its Hash40 in hex when uncommon; '' unknown"
 FIGHTER["motion_frame"] = "frame of the animation"
 FIGHTER["motion_end"] = "last frame of the animation (-1 unknown): motion_end - motion_frame is what is left"
+FIGHTER["stocks_left"] = ("stocks this fighter has left in the game (3 at the start; counted by the arena from deaths: "
+                          "use this, not 'stock')")
+FIGHTER["stock"] = "the game's raw stock field: NOT a reliable count (reads -1, 0 or the configured count); use stocks_left"
 
 #: fighter fields that are not plain numbers
 FIGHTER_NON_NUMERIC = {"character", "status_name", "status_group", "motion", "hitboxes"}
@@ -106,7 +111,7 @@ def check_state(state: dict) -> dict:
             _check_keys(f"projectile {i} hitbox", h, HITBOX)
         if p["owner"] not in ("self", "opponent", "none") or p["owner_source"] not in ("game", "character", "nearest", "none"):
             raise StateError(f"projectile {i}: owner {p['owner']!r}")
-    for k in ("dealt", "taken", "kos", "deaths", "score"):
+    for k in ("dealt", "taken", "kos", "deaths", "score"):     # stocks_left / percent: added in v2, optional
         if k not in state["score"]:
             raise StateError(f"state['score'] lacks {k!r}")
     if len(state["obs"]) != 112:

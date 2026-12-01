@@ -1,4 +1,6 @@
-"""Play a series of episodes between two competitors and total the scores.
+"""Play a series of games (episodes) between two competitors and rank them.
+
+The rules (3 stocks, 5 minutes, who wins a game and a match) are in :mod:`ssbu_gym.rules`.
 
 ``play_match(a, b, make_duel, episodes=...)``: ``a`` and ``b`` are policies or
 :class:`~ssbu_gym.duel.CPU`.  Episode ``i`` uses seed ``seed + i // 2`` and
@@ -15,13 +17,19 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from ssbu_gym.duel import CPU, DEATH_WEIGHT, Duel, PolicyFault, Score, check_opponent
+from ssbu_gym import rules
+from ssbu_gym.duel import CPU, Duel, PolicyFault, Score, check_opponent
 
 
-#: Points a competitor loses in an episode its policy faulted in (raised, died, invalid action, too
-#: slow): one stock.  Without it a policy could crash on purpose to cap a losing episode at its
-#: current score.  The opponent is not credited (its score is as it stood).
-FAULT_PENALTY = DEATH_WEIGHT
+#: A policy fault (raised, died, invalid action, too slow) loses the game, and the faulting side's tiebreak
+#: score loses this much (one stock).  Without it a policy could crash on purpose to cap a losing game.  The
+#: opponent's tiebreak score is not credited (it stays as it stood); the opponent wins the game.
+FAULT_PENALTY = rules.FAULT_PENALTY
+
+
+class GameEndedFight(RuntimeError):
+    """The game ended the fight itself.  Its own rule is set wide (``rules.MATCH_RULES``), so this is never a
+    legitimate end of a tournament game (a broken launch, or its stock count / timer running out)."""
 
 
 @dataclass
@@ -39,6 +47,8 @@ class Episode:
     void: bool = False           # infrastructure failed even after retries: the episode is not scored
     infra_retries: int = 0       # times the episode was replayed after the game/reader failed
     time_capped: bool = False    # cut short by the match deadline: partial, not a fault and not void
+    result: str | None = None    # who won the game: "a", "b" or "draw" (None: void, not scored)
+    decided_by: str | None = None  # rules.BY_STOCKS / BY_DAMAGE / BY_DRAW / BY_FAULT
 
 
 @dataclass
@@ -49,11 +59,21 @@ class MatchResult:
 
     @property
     def a_score(self) -> float:
+        """A's tiebreak total (``rules``: dealt - taken + 500 * (kos - deaths), minus fault penalties)."""
         return sum(e.a["score"] for e in self.episodes)
 
     @property
     def b_score(self) -> float:
         return sum(e.b["score"] for e in self.episodes)
+
+    def games(self, who: str) -> int:
+        """Games ``who`` ("a", "b" or "draw") won (draws for "draw")."""
+        return sum(1 for e in self.episodes if not e.void and e.result == who)
+
+    def points(self, who: str) -> float:
+        """Match points: win 1, draw 0.5 per scored game."""
+        return sum(rules.points(None if e.result == "draw" else e.result, who)
+                   for e in self.episodes if not e.void and e.result is not None)
 
     @property
     def void_episodes(self) -> int:
@@ -65,24 +85,36 @@ class MatchResult:
         return self.void_episodes == 0 and not self.time_capped
 
     @property
+    def decided_by(self) -> str | None:
+        """"games" (more game points), "tiebreak" (equal points, higher tiebreak total) or None (a draw)."""
+        return self._decide()[1]
+
+    @property
     def winner(self) -> str | None:
-        if self.a_score > self.b_score:
-            return "a"
-        if self.b_score > self.a_score:
-            return "b"
-        return None
+        """The competitor with more game points; equal points: the higher tiebreak total; else None."""
+        return self._decide()[0]
+
+    def _decide(self) -> tuple:
+        pa, pb = self.points("a"), self.points("b")
+        if pa != pb:
+            return ("a" if pa > pb else "b"), "games"
+        if self.a_score != self.b_score:
+            return ("a" if self.a_score > self.b_score else "b"), "tiebreak"
+        return None, None
 
     def summary(self) -> dict:
         tot = lambda k, who: sum(getattr(e, who)[k] for e in self.episodes)   # noqa: E731
+        side = lambda who: {"games_won": self.games(who), "points": self.points(who),   # noqa: E731
+                            "score": self.a_score if who == "a" else self.b_score,
+                            "dealt": tot("dealt", who), "taken": tot("taken", who),
+                            "kos": tot("kos", who), "deaths": tot("deaths", who)}
         return {
             "episodes": len(self.episodes),
-            "a": {"score": self.a_score, "dealt": tot("dealt", "a"),
-                  "taken": tot("taken", "a"), "kos": tot("kos", "a"),
-                  "deaths": tot("deaths", "a")},
-            "b": {"score": self.b_score, "dealt": tot("dealt", "b"),
-                  "taken": tot("taken", "b"), "kos": tot("kos", "b"),
-                  "deaths": tot("deaths", "b")},
+            "games": {"a": self.games("a"), "b": self.games("b"), "draws": self.games("draw")},
+            "a": side("a"),
+            "b": side("b"),
             "winner": self.winner,
+            "decided_by": self.decided_by,
             "errors": [e.error for e in self.episodes if e.error],
             "faults": {"a": sum(e.fault == "a" for e in self.episodes),
                        "b": sum(e.fault == "b" for e in self.episodes)},
@@ -135,7 +167,13 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
 
     * a **policy fault** (:class:`~ssbu_gym.duel.PolicyFault`: the policy raised, died, returned an
       invalid action or was too slow) ends the episode.  It is recorded with its ``error`` and
-      ``fault``; the faulting side loses :data:`FAULT_PENALTY` and the other side is not credited.
+      ``fault``; the faulting side loses the game and :data:`FAULT_PENALTY` of tiebreak score, and the
+      other side's tiebreak score is not credited.
+
+    A fight the game ends by itself (``rules.END_GAME``) is infrastructure too (:class:`GameEndedFight`).
+
+    Every other game is decided by :func:`ssbu_gym.rules.decide` on the scores as the game ended (stocks
+    left, then damage, else a draw), whatever ended it (last stock, the clock, ``max_steps``, the deadline).
     * anything else is **infrastructure** (the game died, a reset was refused, the game would not
       start).  ``on_infra_error`` is called (the arena restarts the game there) and the same episode,
       with the same seed, is played again, up to ``infra_retries`` times.  If it still fails the
@@ -145,8 +183,8 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
 
     ``deadline`` (a ``clock()`` time) is a hard wall-clock cap.  No episode is started that cannot
     plausibly finish (the longest finished episode is the estimate), and the running one is stopped at
-    the deadline.  Neither is a fault or a void episode: the episode ends ``time_capped`` and the
-    result is marked ``time_capped`` (and so not ``complete``).
+    the deadline.  Neither is a fault or a void episode: the episode ends ``time_capped`` (decided as it
+    stood, like a timeout) and the result is marked ``time_capped`` (and so not ``complete``).
 
     With ``keep_going=False`` the first failure of either kind is re-raised.
     """
@@ -178,6 +216,8 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
             try:
                 duel = make_duel(players)
                 steps, reason = play_episode(duel, ep_seed, max_steps, deadline=deadline, clock=clock)
+                if reason == rules.END_GAME:           # infrastructure: restart the game and replay
+                    raise GameEndedFight(f"the game ended the fight itself after {steps} decisions")
             except PolicyFault as exc:
                 if not keep_going:
                     if duel is not None:
@@ -211,15 +251,19 @@ def play_match(a: Any, b: Any, make_duel: Callable[[tuple], Duel], *,
             late = tuple(duel.late_decisions)
             sa, sb = s[a_side].as_dict(), s[1 - a_side].as_dict()
             fault = None
-            if fault_side is not None:           # a policy fault costs one stock
+            if fault_side is not None:           # a policy fault loses the game and costs one stock of tiebreak
                 fault = "a" if fault_side == a_side else "b"
                 loser = sa if fault == "a" else sb
                 loser["fault_penalty"] = FAULT_PENALTY
                 loser["score"] -= FAULT_PENALTY
+                winner, how = ("b" if fault == "a" else "a"), rules.BY_FAULT
+            else:                                # stocks left, then damage, else a draw (rules.decide)
+                winner, how = rules.decide(sa, sb)
             duel.close()                              # one Duel per episode
             ep = Episode(index=i, seed=ep_seed, a_side=a_side, steps=steps, end_reason=reason,
                          a=sa, b=sb, late=(late[a_side], late[1 - a_side]), error=err, fault=fault,
-                         infra_retries=attempt, time_capped=reason == TIME_CAPPED)
+                         infra_retries=attempt, time_capped=reason == TIME_CAPPED,
+                         result=winner or "draw", decided_by=how)
             break
         result.episodes.append(ep)
         if on_episode:

@@ -20,7 +20,7 @@ future standalone environment/competition kit.
 | State view | **Ego-relative** (`self` / `opponent`), so one policy plays either side. |
 | Fairness | Alternate sides across episodes, same seeds, per-decision timeout for each policy. |
 | Character | DK mirror match (**assumed, not confirmed**). |
-| Score | `damage_dealt - damage_taken + 500 * (opponent deaths - own deaths)`, from P1's view; winner = higher score. No winner field in the bridge. |
+| Score | `damage_dealt - damage_taken + 500 * (opponent deaths - own deaths)`, from P1's view; winner = higher score. No winner field in the bridge. **Superseded**: a game is 3 stocks / 5 minutes and this score is only the tiebreak (`src/ssbu_gym/rules.py`, docs/SUBMISSION.md section 6). |
 | Solo mode | Fixed CPU level 7. |
 | Extra block | In the tournament state. |
 | Timing | **Lockstep** (frame gate): every decision is exactly 2 frames (30 Hz) whatever the policy's speed; a slow policy is only measured against a wall-clock decision budget. |

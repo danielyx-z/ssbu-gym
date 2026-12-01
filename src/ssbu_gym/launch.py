@@ -24,10 +24,14 @@ from typing import Callable
 from ssbu_gym.input.pads_block import PadsBlock
 from ssbu_gym.env.gym_env import RawSnapshotReader
 from ssbu_gym.memory import schema
+from ssbu_gym.memory.memapi import nested_pid
+from ssbu_gym import rules
 
-#: One player against the CPU (player 2 is the CPU, level in ``cpu=``).
+#: One player against the CPU (player 2 is the CPU, level in ``cpu=``).  The tournament rules are 3 stocks and
+#: 5 minutes (``ssbu_gym.rules``), enforced in Python; the match string carries the game's wide internal rule
+#: (``rules.MATCH_RULES``), because the game ending its own fight blocks the in-fight reset between games.
 SOLO_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=cpu,cpu=7,stage=end,players=2,"
-              "stock=255,time=999,items=off,hazards=off")
+              f"{rules.MATCH_RULES},items=off,hazards=off")
 
 
 def _char(name: str) -> str:
@@ -50,9 +54,10 @@ def duel_match(p1: str = "donkey", p2: str = "donkey") -> str:
     return DUEL_MATCH.replace("p1=donkey,p1=human,p2=donkey", f"p1={_char(p1)},p1=human,p2={_char(p2)}")
 
 
-#: Two pads: both players are driven from the pads block.
+#: Two pads: both players are driven from the pads block.  The match string carries the game's wide internal
+#: rule (``rules.MATCH_RULES``); 3 stocks and 5 minutes are enforced by the arena, see ``ssbu_gym.rules``.
 DUEL_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=human,stage=end,players=2,"
-              "stock=255,time=999,items=off,hazards=off")
+              f"{rules.MATCH_RULES},items=off,hazards=off")
 
 #: Boot -> fight, one step per screen: (keys, hold s, wait s) at game speed 1.
 #: Every screen advances on A; at the character select the hand must travel up
@@ -90,8 +95,10 @@ def find_recomp(path: str | None = None) -> str:
 
 
 def game_pids() -> list[int]:
+    """The games running on this machine.  A game inside a container is not one of ours: it has its own shared
+    memory, and stopping "the" game must not kill it."""
     out = subprocess.run(["pgrep", "-x", "ssbu_native"], capture_output=True, text=True)
-    return [int(p) for p in out.stdout.split()]
+    return [int(p) for p in out.stdout.split() if not nested_pid(int(p))]
 
 
 def stop_game(timeout: float = 10.0) -> None:
@@ -142,6 +149,36 @@ SELECT_MARKER = "debug match: select screen: panel 7 forced"
 
 
 READY_GO_MARKER = "debug match: fight 0 on"
+#: the ready-go line also says what player 2 is: ``type`` 0 human / 1 CPU, and the CPU's power
+_READY_GO_P2 = re.compile(r"debug match: fight 0 on .*?p2 kind -?\d+ \([^)]*\) type (\d+) cpu power (\d+)")
+#: and the panel the menus left for player 1 (0 human, 1 CPU)
+_P1_PANEL = re.compile(r"debug match: player 0: screen choice [0-9a-f]+ type (\d+)")
+#: CPU level 1..9 -> the power the game gives the player record
+CPU_POWER = (0, 15, 21, 31, 42, 48, 60, 75, 100)
+
+
+def wrong_match(match: str, log_text: str) -> str:
+    """'' if the fight that started is the requested kind, else what is wrong.
+
+    A menu walk sometimes takes a wrong path (2 of about 30 launches on 2026-12-01): player 1's panel is left as a
+    CPU, and the game ends that fight by itself after 15 s, over and over; against the CPU, player 2 then also
+    reads as a human.  A log without these lines is accepted."""
+    panel = _P1_PANEL.findall(log_text)
+    if "p1=human" in match and panel and panel[-1] != "0":
+        return f"the menus left player 1 as panel type {panel[-1]} (0 = human): a wrong menu path"
+    found = _READY_GO_P2.search(log_text)
+    if not found:
+        return ""
+    kind, power = int(found.group(1)), int(found.group(2))
+    level = re.search(r"\bcpu=(\d)", match)
+    want = 1 if "p2=cpu" in match else 0
+    if "p2=cpu" not in match and "p2=human" not in match:
+        return ""
+    if kind != want:
+        return f"player 2 is type {kind} in the fight that started, expected {want} (1 = CPU, 0 = human)"
+    if want == 1 and level and power != CPU_POWER[int(level.group(1)) - 1]:
+        return f"the CPU has power {power}, level {level.group(1)} is {CPU_POWER[int(level.group(1)) - 1]}"
+    return ""
 
 
 def _wait_log(path: str, marker: str, timeout: float) -> bool:
@@ -179,11 +216,15 @@ def _select_steps(humans: int) -> list:
 def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0,
                timeout: float = 120.0, player: int = 0, humans: int = 1,
                log: Callable[[str], None] = print,
-               game_log: str | None = None) -> bool:
+               game_log: str | None = None, extra_a: int = 0) -> bool:
     """Press through the menus with ``player``'s pad until the fight is on.
 
     The character select is recognised from the game log (``game_log``), so the
     hand movements only happen there.  Without a log the whole macro repeats.
+
+    ``extra_a``: that many more A presses, 3 s apart, after the log first shows the select marker and before
+    the first hand movement, for a setup where the marker is printed while the rules screen is still loading
+    (rules -> stage select -> character select: 2).
     """
     scale = 1.0 / max(1.0, float(speed))
     t0 = time.monotonic()
@@ -219,6 +260,9 @@ def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0
             continue
         if phase_b_passes == 0:
             time.sleep(1.5)                                  # let the select screen settle
+            for _ in range(extra_a):
+                _tap(pads, player, "A", 0.10 * scale)
+                time.sleep(3.0)
         phase_b_passes += 1
         steps = _select_steps(humans)
         for who, keys, hold, wait in steps:
@@ -281,6 +325,7 @@ class Game:
         self.reader: RawSnapshotReader | None = None
         self._game: subprocess.Popen | None = None
         self._reader_proc: subprocess.Popen | None = None
+        self._used = False              # an env / Duel was made since the launch
         os.makedirs(self.log_dir, exist_ok=True)
 
     # -- lifecycle -------------------------------------------------------
@@ -324,12 +369,15 @@ class Game:
 
     def _restore_save(self) -> None:
         """Before each launch put back a known-good ``system_data.bin`` (``SSBU_SAVE_BACKUP``): every game
-        session rewrites it, and a drifted copy makes the menu walk stop on the rule-set picker."""
+        session rewrites it, and a drifted copy makes the menu walk stop on the rule-set picker.  A game started on
+        its own save folder (``userdata=``) is left alone unless ``SSBU_SAVE_TARGET`` names the file: the backup is
+        the default folder's save, and copying it over another one (an unlocked save) would destroy it."""
         backup = os.environ.get("SSBU_SAVE_BACKUP")
-        if not backup:
+        if not backup or (self.userdata and not os.environ.get("SSBU_SAVE_TARGET")):
             return
         import shutil
         try:
+            os.makedirs(os.path.dirname(self.save_target()), exist_ok=True)
             shutil.copyfile(backup, self.save_target())
         except OSError as exc:
             self.log(f"could not restore the save from {backup}: {exc}")
@@ -405,9 +453,10 @@ class Game:
                     continue
                 if self.walk(menu_timeout):
                     bad = self._dead_pads()
-                    if not bad:
+                    wrong = wrong_match(self.match, self._log_text())
+                    if not bad and not wrong:
                         return self
-                    last = f"pad {bad} does not move its fighter"
+                    last = wrong or f"pad {bad} does not move its fighter"
                     try:
                         import shutil
                         shutil.copy(os.path.join(self.log_dir, "game.log"),
@@ -485,32 +534,51 @@ class Game:
             self.log(f"controller {i + 1} joined")
 
     def walk(self, timeout: float = 120.0) -> bool:
-        return walk_menus(self.pads, self.reader, speed=self.speed, timeout=timeout,
+        # the button holds and waits assume the game really runs at ``speed`` x 60 fps; where it cannot (the
+        # runner's container presents into Xvfb at well under that) set SSBU_MENU_SPEED to what it does reach
+        try:
+            speed = float(os.environ.get("SSBU_MENU_SPEED") or self.speed)
+        except ValueError:
+            raise LaunchError("SSBU_MENU_SPEED must be a number") from None
+        try:
+            extra_a = int(os.environ.get("SSBU_MENU_EXTRA_A") or 0)
+        except ValueError:
+            raise LaunchError("SSBU_MENU_EXTRA_A must be a whole number") from None
+        return walk_menus(self.pads, self.reader, speed=speed, timeout=timeout, extra_a=extra_a,
                           humans=1 if (self.backend == "pads" or "p2=cpu" in self.match) else 2, log=self.log,
                           game_log=os.path.join(self.log_dir, "game.log"))
 
-    def make_env(self, *, seed: int = 0, max_steps: int = 900, frame_skip: int = 2, **env_kwargs):
+    def make_env(self, *, seed: int = 0, max_steps: int = rules.GAME_STEPS, frame_skip: int = rules.FRAME_SKIP,
+                 **env_kwargs):
         """A single-agent Gymnasium env: you are player 1 (Donkey Kong), the CPU is player 2.
 
         Needs a game started with a CPU opponent (``SOLO_MATCH``).  ``reset(seed=k)`` re-seeds the game's
         RNG, so the same seed gives the same first observation.  One step is ``frame_skip`` game frames.
-        Close the env before making another one on the same game.
+        An episode is one game of the tournament rules: it ends when a fighter loses its 3rd stock
+        (``end_reason == "stocks"``, counted from deaths; ``stocks=None`` turns it off) or after
+        ``max_steps`` decisions (the 5-minute clock).  Close the env before making another one on the same game.
         """
         from ssbu_gym.env.gym_env import SSBUGymEnv
         if "p2=cpu" not in self.match:
             raise ValueError("make_env needs a game started against the CPU; use make_duel for two policies")
         env_kwargs.setdefault("reward_mode", "combat")
         env_kwargs.setdefault("reset_timeout", 30.0)
+        env_kwargs.setdefault("stocks", rules.STOCKS)
+        env_kwargs.setdefault("stock_termination", False)          # the stock field is not a count
+        env_kwargs.setdefault("require_positive_stock", False)
+        self._before_new_env(env_kwargs["stocks"] or rules.STOCKS)
         env = SSBUGymEnv(max_steps=max_steps, frame_skip=frame_skip,
                          input_adapter=PadAdapter(self.pads, 0), **env_kwargs)
         env.enable_lockstep(seed=seed)
         return env
 
-    def make_duel(self, players: tuple, *, seed: int = 0, max_steps: int = 1800,
-                  decision_timeout: float | None = 0.25, frame_skip: int = 2,
+    def make_duel(self, players: tuple, *, seed: int = 0, max_steps: int = rules.GAME_STEPS,
+                  decision_timeout: float | None = 0.25, frame_skip: int = rules.FRAME_SKIP,
+                  stocks: int = rules.STOCKS,
                   objects_enabled: bool = os.environ.get("SSBU_GYM_NO_OBJECTS") != "1",
                   **env_kwargs):
-        """A lockstep :class:`~ssbu_gym.duel.Duel` on this game.
+        """A lockstep :class:`~ssbu_gym.duel.Duel` on this game: one episode is one game of the rules
+        (``stocks`` stocks, ``max_steps`` decisions on the clock; defaults 3 and 9000 = 5 minutes).
 
         ``players`` is ``(player0, player1)``: each a policy or ``CPU(level)``.
         A decision is ``frame_skip`` game frames (2 = 30 per second of game time).
@@ -525,18 +593,19 @@ class Game:
         if not vs_cpu and any(isinstance(p, duel.CPU) for p in players):
             raise ValueError("this game was started with two human players: "
                              "both players must be policies")
+        self._before_new_env(stocks)
         env = SSBUGymEnv(max_steps=max_steps, reward_mode="none",
                          frame_skip=frame_skip, reset_timeout=30.0,
                          **duel.duel_env_kwargs(), **env_kwargs)
         env.enable_lockstep(seed=seed)
         from ssbu_gym import objects
-        reader = objects.ObjectReader(game_pids()[0]) if objects_enabled else None
+        reader = objects.ObjectReader(self.pid()) if objects_enabled else None
         names = [re.search(rf"p{i}=([a-z0-9_]+),p{i}=", self.match) for i in (1, 2)]
         stage = re.search(r"stage=([a-z0-9_]+)", self.match)
         return duel.Duel(env, players, pads=self.pads,
                          decision_timeout=decision_timeout, objects=reader,
                          characters=tuple(n.group(1) if n else None for n in names),
-                         diagnose=self.diagnose, late_limit=max(1, int(max_steps) // 10),
+                         diagnose=self.diagnose, late_limit=max(1, int(max_steps) // 10), stocks=stocks,
                          status_path=os.path.join(self.log_dir, "status.json"),
                          stage=stage.group(1) if stage else None)
 
@@ -549,11 +618,56 @@ class Game:
                      if l.startswith(("debug reset:", "debug match: fight", "debug match: select"))]
             keep = os.path.join(self.log_dir, f"reset_failure_{int(time.time())}.log")
             shutil.copy(path, keep)
-            return f" | game {'running' if game_pids() else 'NOT running'}; log copied to {keep}; last: " + " / ".join(l[:90] for l in lines[-5:])
+            worn = ("; the game's own stock count ran out: restart the game (Game.restart)"
+                    if self.worn_out(0) else "")
+            return (f" | game {'running' if game_pids() else 'NOT running'}{worn}; log copied to {keep}; last: "
+                    + " / ".join(l[:90] for l in lines[-5:]))
         except OSError as exc:
             return f" | no game log: {exc}"
 
+    def worn_out(self, stocks: int = rules.STOCKS) -> bool:
+        """Is the game's own stock count too low for one more game of ``stocks`` stocks?
+
+        The in-fight reset does not give stocks back, so the game's wide count (``rules.MATCH_RULES``) runs down
+        over the games of one launch: a fighter's 100th death ends the fight and every later reset is refused
+        (seen on the real game 2026-12-01).  The raw ``stock`` field reads 255 until the first death, then 99,
+        98, ...; :meth:`restart` starts a fresh count."""
+        if self.reader is None:
+            return False
+        try:
+            snap = self.reader.read_latest(timeout=1.0)
+            return any(0 <= int(f["stock"]) <= int(stocks) + 1 for f in snap.fighters[:2])
+        except Exception:                              # noqa: BLE001
+            return False
+
+    def restart(self) -> "Game":
+        """Stop and start the game again (about 40 s).  Close every env / Duel on it first."""
+        self.stop()
+        return self.start()
+
+    def _before_new_env(self, stocks: int) -> None:
+        if self._used and self.worn_out(stocks):       # a fresh launch is never worn out
+            self.log("the game's stock count is nearly used up: restarting the game")
+            self.restart()
+        self._used = True
+
+    def pid(self) -> int:
+        """The process id of the game THIS object started.  Another game may be visible on the machine (one in a
+        container): the first ``ssbu_native`` that ``pgrep`` finds is not necessarily ours."""
+        pids = game_pids()
+        if self._game is not None:
+            for p in pids:
+                try:
+                    if os.getsid(p) == self._game.pid:     # play.sh was started in its own session
+                        return p
+                except (ProcessLookupError, PermissionError):
+                    pass
+        if not pids:
+            raise LaunchError("no game is running")
+        return pids[0]
+
     def stop(self) -> None:
+        self._used = False
         stop_game()
         self._kill_reader()
         if self.reader is not None:

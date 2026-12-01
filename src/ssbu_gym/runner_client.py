@@ -132,20 +132,34 @@ def download(base: str, job: str, token: str | None, name: str, out_dir: str) ->
 
 
 def summarize(result: dict, video: str | None, say: Callable[[str], None] = print) -> None:
+    """Print a result (``ssbu-arena-result-v2``; a v1 file of the old development rules prints its scores only)."""
+    won = {"a": "you win", "b": "you lose", "draw": "draw"}
     for e in result["episodes"]:
         if e["void"]:
-            say(f"episode {e['index'] + 1}: VOID (game failure, not scored)")
+            say(f"game {e['index'] + 1}: VOID (game failure, not scored)")
             continue
         a, b = e["a"], e["b"]
-        say(f"episode {e['index'] + 1}: seed {e['seed']}  you {a['score']:+.1f} (dealt {a['dealt']:.0f} taken "
-            f"{a['taken']:.0f} KO {a['kos']} died {a['deaths']})  {result['b']} {b['score']:+.1f}  "
-            f"{e['steps']} steps, {e['end_reason']}"
+        how = "" if e.get("decided_by") in (None, "draw") else f" ({e['decided_by']})"
+        head = (f"{won.get(e['result'], e['result'])}{how}, stocks {a.get('stocks_left', '?')}-"
+                f"{b.get('stocks_left', '?')}, damage {a.get('percent', 0):.0f}%-{b.get('percent', 0):.0f}%  "
+                if e.get("result") else "")
+        say(f"game {e['index'] + 1}: seed {e['seed']}  {head}tiebreak you {a['score']:+.1f} (dealt {a['dealt']:.0f} "
+            f"taken {a['taken']:.0f} KO {a['kos']} died {a['deaths']})  {result['b']} {b['score']:+.1f}  "
+            f"{e['steps']} decisions, {e['end_reason']}"
             + (f"  late {e['late'][0]}" if e["late"][0] else "")
             + ("  TIME-CAPPED" if e.get("time_capped") else "")
             + (f"  POLICY FAULT: {e['error']}" if e["fault"] else ""))
     s = result["summary"]
-    say(f"\nyou {s['a']['score']:+.1f}  {result['b']} {s['b']['score']:+.1f}  "
-        f"({s['episodes']}/{result['episodes_requested']} episodes, {result['seconds']} s)")
+    games = s.get("games")
+    if games:
+        verdict = {"a": "you win", "b": f"{result['b']} wins", None: "draw"}[s.get("winner")]
+        say(f"\ngames: you {games['a']}, {result['b']} {games['b']}, draws {games['draws']}  -> {verdict}"
+            + (f" (on {s['decided_by']})" if s.get("decided_by") else "")
+            + f"  ({s['episodes']}/{result['episodes_requested']} games, {result['seconds']} s)")
+        say(f"tiebreak: you {s['a']['score']:+.1f}  {result['b']} {s['b']['score']:+.1f}")
+    else:
+        say(f"\nyou {s['a']['score']:+.1f}  {result['b']} {s['b']['score']:+.1f}  "
+            f"({s['episodes']}/{result['episodes_requested']} episodes, {result['seconds']} s)")
     say(f"policy faults: {s['faults']['a']}   late decisions: {s['late_decisions']['a']}")
     if result["time_capped"]:
         say(f"TIME-CAPPED at {result['hosted']['max_match_seconds']:.0f} s: not rankable, dev feedback only")

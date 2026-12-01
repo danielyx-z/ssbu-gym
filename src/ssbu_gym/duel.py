@@ -30,6 +30,7 @@ from ssbu_gym.env import gym_action, gym_obs
 from ssbu_gym import objects as objects_mod
 from ssbu_gym import stages
 from ssbu_gym import kinds
+from ssbu_gym import rules
 from ssbu_gym.memory import status_kinds
 
 # ---------------------------------------------------------------------------
@@ -88,12 +89,13 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
               projectiles: list | None = None, characters: tuple | None = None,
               stage: dict | None = None, score: dict | None = None,
               step: int = 0, max_steps: int | None = None,
-              fighter_extra: dict | None = None) -> dict:
+              fighter_extra: dict | None = None, stocks: int = rules.STOCKS) -> dict:
     """The state a policy sees when it controls player ``side`` (0 or 1).
 
     ``obs`` is the flat observation with the ego fighter first, so a network
     trained as player 1 plays either side unchanged.  ``self``/``opponent``
-    are the raw fighter dicts (copies).
+    are the raw fighter dicts (copies).  ``stocks_left`` in each fighter dict
+    is derived from ``score`` (deaths / kos), ``time_left`` from ``max_steps``.
     """
     if side not in (0, 1):
         raise ValueError("side must be 0 or 1")
@@ -103,12 +105,16 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
                                                    damage_mode=damage_mode)
     chars = characters or (None, None)
 
+    sc = score or {}
+    lost = {side: int(sc.get("deaths", 0)), 1 - side: int(sc.get("kos", 0))}
+
     def fighter(f: dict, slot: int) -> dict:
         ch = chars[slot] or kinds.fighter_name(int(f.get("kind", -1)))
         st = int(f.get("action_state", 0))
         d = dict(f, character=ch, status_name=kinds.status_name(st, ch), status_group=kinds.status_group(st, ch))
         fx = (fighter_extra or {}).get(slot)
         d.update(objects_mod.fighter_extra_dict(fx, ch, (float(f["x"]), float(f["y"]))))
+        d["stocks_left"] = rules.stocks_left(lost[slot], stocks)
         return d
 
     return {
@@ -127,6 +133,8 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
         "score": dict(score or {}),
         "step": int(step),                       # decisions taken so far in this episode
         "max_steps": max_steps,                  # decisions in the episode (None: no limit)
+        # decisions left on the game clock (None: no limit)
+        "time_left": None if max_steps is None else max(0, int(max_steps) - int(step)),
     }
 
 
@@ -161,41 +169,69 @@ def canonical_to_pad(action: Any) -> dict:
 # scoring
 # ---------------------------------------------------------------------------
 
-DEATH_WEIGHT = 500.0
+DEATH_WEIGHT = rules.DEATH_WEIGHT
 
 
 @dataclass
 class Score:
-    """Running tally from one side's view."""
+    """Running tally of one game from one side's view (see :mod:`ssbu_gym.rules`)."""
 
     dealt: float = 0.0
     taken: float = 0.0
     kos: int = 0          # opponent deaths
     deaths: int = 0       # own deaths
+    percent: float = 0.0  # own damage percent now (decides a timed-out game with equal stocks)
+    stocks: int = rules.STOCKS
 
     @property
     def value(self) -> float:
+        """The tiebreak / diagnostic score: ``dealt - taken + 500 * (kos - deaths)``."""
         return self.dealt - self.taken + DEATH_WEIGHT * (self.kos - self.deaths)
+
+    @property
+    def stocks_left(self) -> int:
+        return rules.stocks_left(self.deaths, self.stocks)
 
     def as_dict(self) -> dict:
         return {"dealt": self.dealt, "taken": self.taken, "kos": self.kos,
-                "deaths": self.deaths, "score": self.value}
+                "deaths": self.deaths, "score": self.value,
+                "stocks_left": self.stocks_left, "percent": self.percent}
 
 
 class ScoreKeeper:
     """Accumulates damage and deaths from successive snapshots.
 
     Damage counts only increases (it falls to 0 on a death, which is not
-    damage dealt).  A death is a transition into a KO status.
+    damage dealt).  A death is a transition into a KO status; it is also
+    the stock count (the game's own ``stock`` field is not reliable).
     """
 
-    def __init__(self):
-        self.scores = [Score(), Score()]
+    def __init__(self, stocks: int = rules.STOCKS):
+        self.stocks = int(stocks)
+        self.scores = [Score(stocks=self.stocks), Score(stocks=self.stocks)]
         self._prev: Any = None
 
     def reset(self, snap: Any = None) -> None:
-        self.scores = [Score(), Score()]
+        self.scores = [Score(stocks=self.stocks), Score(stocks=self.stocks)]
         self._prev = snap
+        if snap is not None:
+            self._percent(snap)
+
+    def _percent(self, snap: Any) -> None:
+        for i in (0, 1):
+            f = snap.fighters[i]
+            if gym_obs.fighter_valid(f):
+                try:
+                    # a KO'd fighter still shows the lost stock's damage until it respawns (434 of 435
+                    # recorded deaths): the stock it has left is at 0 %
+                    self.scores[i].percent = 0.0 if self._ko(f) else float(f.get("damage", 0.0))
+                except (TypeError, ValueError):
+                    pass
+
+    @property
+    def out(self) -> list[int]:
+        """Sides that have lost their last stock."""
+        return [i for i in (0, 1) if self.scores[i].stocks_left <= 0]
 
     @staticmethod
     def _ko(f: dict) -> bool:
@@ -220,6 +256,7 @@ class ScoreKeeper:
             if self._ko(ci) and not self._ko(pi):
                 self.scores[i].deaths += 1
                 self.scores[j].kos += 1
+        self._percent(snap)
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +293,7 @@ class Duel:
                  decision_timeout: float | None = None, objects: Any = None,
                  characters: tuple | None = None, stage: str | None = None,
                  diagnose: Callable[[], str] | None = None, status_path: str | None = None,
-                 late_limit: int | None = None):
+                 late_limit: int | None = None, stocks: int = rules.STOCKS):
         if len(players) != 2:
             raise ValueError("players must be (player0, player1)")
         self.players = tuple(check_opponent(p) for p in players)
@@ -270,7 +307,11 @@ class Duel:
         self.pads = pads
         self.clock = clock
         self.decision_timeout = decision_timeout
-        self.keeper = ScoreKeeper()
+        if int(stocks) < 1:
+            raise ValueError("stocks must be >= 1")
+        #: stocks per fighter: a fighter that has died this many times has lost the game
+        self.stocks = int(stocks)
+        self.keeper = ScoreKeeper(self.stocks)
         self._builder = gym_obs.PolicyObservation(
             normalize=env.normalize_obs, damage_mode=env.damage_mode)
         self._snap = None
@@ -406,6 +447,7 @@ class Duel:
                "frame": int(self._snap.game_frame) if self._snap is not None else 0,
                "players": names, "characters": list(self.characters),
                "scores": [s.as_dict() for s in self.keeper.scores],
+               "stocks_left": [s.stocks_left for s in self.keeper.scores],
                "late": list(self.late_decisions), "act_ms": [round(1000 * v, 3) for v in self._act_seconds],
                "budget_ms": None if self.decision_timeout is None else 1000 * self.decision_timeout,
                "reset_retries": self.reset_retries, "object_errors": self.object_errors}
@@ -444,7 +486,8 @@ class Duel:
                 builder=self._builder, projectiles=self._objs,
                 characters=self.characters, stage=self.stage,
                 score=self.keeper.scores[s].as_dict(), step=self.steps_taken,
-                max_steps=self.env.max_steps, fighter_extra=self._fext)
+                max_steps=self.env.max_steps, fighter_extra=self._fext,
+                stocks=getattr(self, "stocks", rules.STOCKS))
             for s in (0, 1))
 
     def step(self) -> DuelStep:
@@ -483,14 +526,29 @@ class Duel:
         self._refresh_objects()
         self.keeper.update(self._snap)
         self._act_seconds = tuple(secs)
+        # the game ends at the first of: a fighter's last stock, the clock, the game ending the fight itself
+        reason = info.get("end_reason")
+        if self.keeper.out:
+            term, trunc, reason = True, False, rules.END_STOCKS
+        elif trunc:
+            reason = rules.END_TIME
+        elif term:
+            reason = rules.END_GAME
+        info["end_reason"] = reason
+        info["stocks_left"] = [s.stocks_left for s in self.keeper.scores]
         self.write_status()
         return DuelStep(frame=int(self._snap.game_frame), terminated=bool(term),
-                        truncated=bool(trunc), end_reason=info.get("end_reason"),
+                        truncated=bool(trunc), end_reason=reason if (term or trunc) else None,
                         actions=tuple(acts), act_seconds=tuple(secs), info=info)
 
     @property
     def scores(self) -> list[Score]:
         return self.keeper.scores
+
+    def outcome(self) -> tuple:
+        """``(winner side 0/1 or None for a draw, decided_by)`` of the game as it stands (:func:`rules.decide`)."""
+        w, how = rules.decide(self.keeper.scores[0].as_dict(), self.keeper.scores[1].as_dict())
+        return (None if w is None else (0 if w == "a" else 1)), how
 
     def close(self) -> None:
         try:
@@ -505,6 +563,10 @@ class Duel:
 
 
 def duel_env_kwargs() -> dict:
-    """Keyword arguments for an ``SSBUGymEnv`` that a :class:`Duel` drives."""
+    """Keyword arguments for an ``SSBUGymEnv`` that a :class:`Duel` drives.
+
+    The Duel counts stocks itself (deaths), so the env neither ends an episode on nor waits for the game's
+    ``stock`` field (it is not a reliable count)."""
     from ssbu_gym.env.gym_env import NoopInputAdapter
-    return {"input_adapter": NoopInputAdapter()}
+    return {"input_adapter": NoopInputAdapter(), "stock_termination": False,
+            "require_positive_stock": False}

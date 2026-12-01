@@ -211,3 +211,19 @@ tests without the game, publishing the `rl-runtime` fork, the determinism work (
 * Not verified: a run against another machine or kernel; Landlock ABI < 4 (the arena then refuses to run,
   checked by a mock only); hundreds of episodes in a row (35 done); long episodes beyond 900 steps for a full match
   at 1800; two arenas at once (not supported by design).
+
+### 2026-12-01 (late): status when the agents were interrupted
+
+Done and observed: 3-stock / 5-minute rules enforced in Python (game's own rule left wide, 255 / 999); live duel 5/5 and
+vs CPU 3 launches x 3 games; live pytest groups; arena runs against the CPU and policy-vs-policy; Docker runner with the
+real game (see `docs/DOCKER.md`). Known limit: the game's stock counter runs out at a fighter's 100th death on one
+launch, then the reset is refused (the runner restarts the game, `launch.worn_out`).
+
+NOT finished:
+* **Determinism is not fixed.** Resets with the same seed are still not identical. Findings so far
+  (`/tmp/handoff/determinism.md`): the observed vx/vy were wall-clock derivatives (fixed in `memory/gamestate.py`);
+  the first-observation action state differs; a stale move queue and the CPU's AI state survive a reset. Pending
+  runtime experiments (`nnhid.c` 1 ms cache fix + mask 7) are uncommitted in `ssbu-recomp` (patch in `backups/`).
+* The public `runtime/patches/` series does not contain any determinism change yet.
+* `rules_worn` (restart in place) and the soak / `diag3` jobs were not confirmed passing.
+* VPS / tunnel (Caddy) is untested.

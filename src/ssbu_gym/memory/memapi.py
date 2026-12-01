@@ -190,14 +190,27 @@ class ProcessMemory:
         return " ".join(f"{b:02x}" for b in d)
 
 
+def nested_pid(pid: int) -> bool:
+    """Does ``pid`` live in a pid namespace below ours (a process inside a container, seen from the host)?"""
+    try:
+        with open(f"/proc/{pid}/status") as fh:
+            for line in fh:
+                if line.startswith("NSpid:"):
+                    return len(line.split()) > 2
+    except OSError:
+        pass
+    return False
+
+
 def find_game_pid(comm: str = "ssbu_native") -> int | None:
-    """PID of the running game, by /proc/<pid>/comm."""
+    """PID of the running game, by /proc/<pid>/comm.  A game inside a container is not ours (it has its own
+    shared memory): reading its fighters made the menu walk of the host's game believe a fight was on."""
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
             continue
         try:
             with open(f"/proc/{entry}/comm", "r") as fh:
-                if fh.read().strip() == comm:
+                if fh.read().strip() == comm and not nested_pid(int(entry)):
                     return int(entry)
         except OSError:
             continue

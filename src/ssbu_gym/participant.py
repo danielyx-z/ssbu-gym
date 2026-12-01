@@ -241,8 +241,9 @@ def lint(directory: str) -> tuple[list[str], list[str]]:
                     warns.append(f"{rel}:{node.lineno}: opponent[\"{key}\"] is the OPPONENT's view of you, so its sign "
                                  f"is reversed. Use state[\"self\"][\"{key}\"], or ssbu_gym.helpers.toward(state).")
                 if key == "stock":
-                    warns.append(f"{rel}:{node.lineno}: 'stock' often reads -1 in this game; use state[\"score\"] "
-                                 "(deaths, kos) instead.")
+                    warns.append(f"{rel}:{node.lineno}: 'stock' is the game's raw field and not a count (it reads -1, 0 "
+                                 "or 3 whatever happened); use state[\"self\"][\"stocks_left\"] / "
+                                 "state[\"opponent\"][\"stocks_left\"] (3 at the start of a game) instead.")
     return errors, warns
 
 

@@ -570,6 +570,15 @@ def default_reset_fn() -> Callable | None:
     return _adapt_reset(gym_reset)
 
 
+def _is_ko(f: dict) -> bool:
+    """A fighter in a KO status (``status_kinds.KO_KINDS``): the death signal the stock rule counts."""
+    from ssbu_gym.memory import status_kinds
+    try:
+        return gym_obs.fighter_valid(f) and int(f.get("action_state", -1)) in status_kinds.KO_KINDS
+    except (TypeError, ValueError):
+        return False
+
+
 # --------------------------------------------------------------------------
 # environment
 # --------------------------------------------------------------------------
@@ -617,6 +626,12 @@ class SSBUGymEnv(gym.Env):
         Consecutive live frames (``fight_on == 1``, readable slots) with
         stock == 0 before a slot's stock signal is declared unusable.
         Default 10 (about 0.17 s at 60 Hz).
+    stocks:
+        The tournament's stock rule (``ssbu_gym.rules.STOCKS`` = 3; ``launch.Game.make_env``
+        sets it): deaths are counted per fighter (a transition into a KO status, not the
+        ``stock`` field) and the episode terminates with ``end_reason == "stocks"`` when a
+        fighter has died this many times.  ``info["stocks_left"]`` / ``info["deaths"]``.
+        ``None`` (default here): off.
     input_adapter / reset_fn:
         Optional injection points (tests, or a different uinput client).
     """
@@ -641,6 +656,7 @@ class SSBUGymEnv(gym.Env):
         require_positive_stock: bool = True,
         stock_termination: bool = True,
         stock_zero_frames: int = 10,
+        stocks: int | None = None,
         input_adapter: Any = None,
         reset_fn: Callable | None = None,
     ):
@@ -680,6 +696,10 @@ class SSBUGymEnv(gym.Env):
         self.require_positive_stock = bool(require_positive_stock)
         self.stock_termination = bool(stock_termination)
         self.stock_zero_frames = int(stock_zero_frames)
+        if stocks is not None and int(stocks) < 1:
+            raise ValueError("stocks must be >= 1 or None")
+        self.stocks = None if stocks is None else int(stocks)
+        self._deaths = [0, 0]
 
         # Per-slot stock-signal tracking.  True = a positive stock was seen
         # (stock 0 later means a real KO), False = 0 for stock_zero_frames
@@ -978,6 +998,12 @@ class SSBUGymEnv(gym.Env):
                 and int(ego.get("is_on_rebirth", 0)) == 0
                 and int(opp.get("is_on_rebirth", 0)) == 0)
 
+    #: Lockstep resets are done twice: a first reset, this many neutral frames for the
+    #: fighters to come to rest, then the reset the episode starts from.  A rematch keeps
+    #: part of the fighters' state, so a single reset starts differently depending on how
+    #: the previous episode ended.  0 = one reset only.
+    reset_settle_frames = 60
+
     def _reset_lockstep(self, t0: float):
         """Reset with the game parked on deterministic frames.
 
@@ -987,6 +1013,33 @@ class SSBUGymEnv(gym.Env):
         observation of every episode is the same frame of the same state,
         whatever the wall clock did.
         """
+        if self.reset_settle_frames > 0:
+            self._lock_reset_once()
+            for _ in range(int(self.reset_settle_frames)):
+                self._wait_tagged(self._gate.advance(1), timeout=self.reset_timeout)
+        snap, advanced = self._lock_reset_once()
+        self._observe_stock(snap)
+        self._last_snapshot = snap
+        self._step_count = 0
+        self._deaths = [0, 0]
+        self._episodes += 1
+        obs = self.obs_builder.build(snap)
+        info = self._base_info(snap, "reset")
+        info.update({
+            "reset_fn_used": True,
+            "reset_timeout_s": self.reset_timeout,
+            "timing": {"reset_s": time.perf_counter() - t0},
+            "lockstep": True,
+            "reset_frames_advanced": advanced,
+            "input_adapter": (
+                getattr(self._input_adapter, "name", "unresolved")
+                if self._input_resolved else "unresolved"),
+        })
+        return obs, info
+
+    def _lock_reset_once(self):
+        """One rematch, then frame by frame until the fight is live and clean.
+        Returns ``(snapshot, frames advanced)`` with the game parked there."""
         gate = self._gate
         gate.release()                          # the rematch needs a running game
         gate.arm_reset(self._lock_park, self._lock_seed)
@@ -1037,23 +1090,7 @@ class SSBUGymEnv(gym.Env):
                 self._lock_resumed = getattr(self, "_lock_resumed", 0) + 1
             snap = self._wait_tagged(gate.advance(1), timeout=self.reset_timeout)
             advanced += 1
-        self._observe_stock(snap)
-        self._last_snapshot = snap
-        self._step_count = 0
-        self._episodes += 1
-        obs = self.obs_builder.build(snap)
-        info = self._base_info(snap, "reset")
-        info.update({
-            "reset_fn_used": True,
-            "reset_timeout_s": self.reset_timeout,
-            "timing": {"reset_s": time.perf_counter() - t0},
-            "lockstep": True,
-            "reset_frames_advanced": advanced,
-            "input_adapter": (
-                getattr(self._input_adapter, "name", "unresolved")
-                if self._input_resolved else "unresolved"),
-        })
-        return obs, info
+        return snap, advanced
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         """Request/await a fresh match and return ``(obs, info)``.
@@ -1141,6 +1178,7 @@ class SSBUGymEnv(gym.Env):
 
         self._last_snapshot = snap
         self._step_count = 0
+        self._deaths = [0, 0]
         self._episodes += 1
 
         obs = self.obs_builder.build(snap)
@@ -1220,6 +1258,15 @@ class SSBUGymEnv(gym.Env):
                     terminated = True
                     end_reason = "stock"
                     break
+        # the stock rule: deaths counted from KO transitions (the stock field is not a count)
+        for i in (0, 1):
+            if i < len(prev.fighters) and i < len(curr.fighters):
+                if _is_ko(curr.fighters[i]) and not _is_ko(prev.fighters[i]):
+                    self._deaths[i] += 1
+        if (not terminated and self.stocks is not None
+                and max(self._deaths) >= self.stocks):
+            terminated = True
+            end_reason = "stocks"
 
         self._step_count += 1
         truncated = (self.max_steps is not None
@@ -1239,6 +1286,9 @@ class SSBUGymEnv(gym.Env):
             "terminated": bool(terminated),
             "truncated": bool(truncated),
             "end_reason": end_reason,
+            "deaths": list(self._deaths),
+            "stocks_left": (None if self.stocks is None else
+                            [max(0, self.stocks - d) for d in self._deaths]),
             "prev_seq": prev.seq,
             "baseline_seq": baseline.seq,
             "seq_delta": max(0, curr.seq - baseline.seq),

@@ -1,0 +1,18 @@
+# On the VPS: /etc/caddy/Caddyfile.  TLS front door for the hosted runner (docs/HOSTED.md).
+#
+# Caddy gets and renews the certificate by itself: the name below must resolve to the VPS and ports 80 and 443 must be
+# open there.  127.0.0.1:18080 is the home machine's runner, brought here by docker/ssbu-tunnel.service.example.
+{$SSBU_DOMAIN:bots.example.org} {
+	# the runner's own upload cap is 50 MiB; refuse bigger bodies here, before they cross the tunnel
+	request_body {
+		max_size 50MiB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:18080
+	log {
+		output stderr
+	}
+}

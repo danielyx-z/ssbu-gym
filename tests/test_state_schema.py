@@ -24,7 +24,7 @@ class StateSchemaTest(unittest.TestCase):
         from ssbu_gym.memory import schema
         for name in state_schema.FIGHTER:
             added = {"character", "status_name", "status_group", "hitboxes", "hitlag", "motion", "motion_frame",
-                     "motion_end"}
+                     "motion_end", "stocks_left"}
             self.assertTrue(name in added or name in schema.FIELD_NAMES, name)
 
     def test_describe_lists_everything(self):

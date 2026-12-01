@@ -76,6 +76,70 @@ class SaveRestoreTest(unittest.TestCase):
             launch.Game(launch.SOLO_MATCH, log_dir=d)._restore_save()      # no backup set: untouched
         self.assertEqual(open(target, "rb").read(), b"drifted")
 
+    def test_another_save_folder_is_never_overwritten_with_the_default_backup(self):
+        from ssbu_gym import launch
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        backup, own = os.path.join(d, "good.bin"), os.path.join(d, "ud", "save", "save_data", "system_data.bin")
+        os.makedirs(os.path.dirname(own))
+        open(backup, "wb").write(b"good")
+        open(own, "wb").write(b"unlocked")
+        with mock.patch.dict(os.environ, {"SSBU_SAVE_BACKUP": backup}), \
+                mock.patch.object(launch, "find_recomp", return_value="/x"):
+            os.environ.pop("SSBU_SAVE_TARGET", None)
+            launch.Game(launch.SOLO_MATCH, log_dir=d, userdata=os.path.join(d, "ud"))._restore_save()
+        self.assertEqual(open(own, "rb").read(), b"unlocked")
+
+
+class WornOutGameTest(unittest.TestCase):
+    """The game's own stock count runs down over the games of one launch; a new env / Duel restarts it in time."""
+
+    def game(self, stock):
+        from ssbu_gym import launch
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.object(launch, "find_recomp", return_value="/x"):
+            g = launch.Game(launch.DUEL_MATCH, log_dir=d, log=lambda m: None)
+        g.reader = mock.Mock()
+        g.reader.read_latest.return_value = mock.Mock(fighters=({"stock": stock[0]}, {"stock": stock[1]}))
+        return g
+
+    def test_when_it_is_worn_out(self):
+        for stock, worn in (((255, 255), False), ((99, 255), False), ((5, 99), False), ((4, 99), True),
+                            ((99, 0), True), ((-1, -1), False)):
+            self.assertEqual(self.game(stock).worn_out(3), worn, stock)
+
+    def test_only_a_used_launch_is_restarted_before_the_next_env(self):
+        g = self.game((4, 255))
+        with mock.patch.object(g, "restart") as restart:
+            g._before_new_env(3)                    # the first env of a launch
+            restart.assert_not_called()
+            g._before_new_env(3)
+            restart.assert_called_once()
+
+
+class ContainerGameTest(unittest.TestCase):
+    """A game in a container, seen from the host, is not ours: not read, not stopped."""
+
+    def test_the_launcher_does_not_see_it(self):
+        from ssbu_gym import launch
+        found = mock.Mock(stdout="11\n22\n")
+        with mock.patch.object(launch.subprocess, "run", return_value=found), \
+                mock.patch.object(launch, "nested_pid", lambda pid: pid == 22):
+            self.assertEqual(launch.game_pids(), [11])
+
+    def test_the_reader_does_not_attach_to_it(self):
+        from ssbu_gym.memory import memapi
+        comm = mock.mock_open(read_data="ssbu_native\n")
+        with mock.patch.object(memapi.os, "listdir", return_value=["self", "11", "22"]), \
+                mock.patch("builtins.open", comm), mock.patch.object(memapi, "nested_pid", lambda pid: pid == 11):
+            self.assertEqual(memapi.find_game_pid(), 22)
+
+    def test_a_process_of_our_own_namespace_is_not_nested(self):
+        from ssbu_gym.memory import memapi
+        self.assertFalse(memapi.nested_pid(os.getpid()))
+        self.assertFalse(memapi.nested_pid(2 ** 30))          # no such process
+
 
 class ResetSeedTest(unittest.TestCase):
     def test_reset_seed_reaches_the_games_rng(self):
@@ -419,6 +483,25 @@ class ArenaSettingsTest(unittest.TestCase):
     def test_manifest_and_arena_agree_on_the_episode_length(self):
         from ssbu_gym import arena, manifest
         self.assertEqual(manifest.SETTINGS["episode_decisions"], arena.EPISODE_STEPS)
+
+
+class WrongMatchTest(unittest.TestCase):
+    """The launch is refused when the fight that started is not the requested kind (seen live 2026-12-01)."""
+
+    LINE = ("debug match: fight 0 on (the game's ready-go) at presented frame 1698: p1 kind 1 (donkey), p2 kind 1 "
+            "(donkey) type %d cpu power %d | stage id 0x3 (match block + 0x420)\n")
+
+    def test_player_two_must_be_what_was_asked_for(self):
+        from ssbu_gym import launch
+        self.assertEqual(launch.wrong_match(launch.SOLO_MATCH, self.LINE % (1, 60)), "")
+        self.assertEqual(launch.wrong_match(launch.DUEL_MATCH, self.LINE % (0, 0)), "")
+        self.assertIn("type 0", launch.wrong_match(launch.SOLO_MATCH, self.LINE % (0, 60)))
+        self.assertIn("type 1", launch.wrong_match(launch.DUEL_MATCH, self.LINE % (1, 60)))
+        self.assertIn("power 60", launch.wrong_match(launch.solo_match(9), self.LINE % (1, 60)))
+        self.assertEqual(launch.wrong_match(launch.SOLO_MATCH, "no such line\n"), "")
+        panel = "debug match: player 0: screen choice c100350f1928c39b type %d level 4294967295 -> record x\n"
+        self.assertEqual(launch.wrong_match(launch.DUEL_MATCH, panel % 0 + self.LINE % (0, 0)), "")
+        self.assertIn("player 1", launch.wrong_match(launch.DUEL_MATCH, panel % 1 + self.LINE % (0, 0)))
 
 
 if __name__ == "__main__":

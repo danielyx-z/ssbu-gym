@@ -1,7 +1,7 @@
 """``ssbu-arena serve`` (host the runner) and ``ssbu-arena submit`` (send a bot to one).
 
     ssbu-arena serve --spool DIR --host 127.0.0.1 --port 8080 [--token-file F --allow-public]
-                     [--opponent cpu:7 --episodes 6 --steps 900 --max-match-seconds 180]
+                     [--opponent cpu:7 --episodes 2 --steps 9000 --max-match-seconds 300]
     ssbu-arena submit SUBMISSION --server http://host:8080 [--token T | --token-file F] [--wait] [--out DIR]
 
 ``arena.py`` calls :func:`add_parsers` and :func:`dispatch`; the heavy modules load only when used.
@@ -27,8 +27,8 @@ def add_parsers(sub) -> None:
                    help="bearer tokens, one per line (needed for a public address; env SSBU_RUNNER_TOKEN_FILE)")
     s.add_argument("--allow-public", action="store_true", help="listen on a non-loopback address (needs --token-file)")
     s.add_argument("--opponent", default=d.opponent, help="cpu:<1-9>[:character]")
-    s.add_argument("--episodes", type=int, default=d.episodes)
-    s.add_argument("--steps", type=int, default=d.steps, help="decisions per episode")
+    s.add_argument("--episodes", type=int, default=d.episodes, help="games per match (3 stocks, 5 minutes each)")
+    s.add_argument("--steps", type=int, default=d.steps, help="decisions on a game's clock (9000 = 5 minutes)")
     s.add_argument("--max-match-seconds", type=float, default=d.max_match_seconds)
     s.add_argument("--startup-timeout", type=float, default=d.startup_timeout, help="seconds the game gets to start")
     s.add_argument("--job-timeout", type=float, default=d.job_timeout, help="hard cap per job, from game start")
@@ -99,7 +99,7 @@ def serve(args) -> int:
         print("warning: ffmpeg not found: matches will run without a video", file=sys.stderr)
     service.start()
     print(f"runner listening on http://{args.host}:{httpd.server_address[1]}  spool {cfg.spool}  "
-          f"{cfg.episodes} x {cfg.steps}-step episodes vs {cfg.opponent}, match capped at "
+          f"{cfg.episodes} games ({cfg.steps} decisions on the clock) vs {cfg.opponent}, match capped at "
           f"{cfg.max_match_seconds:.0f} s, video {cfg.max_video_seconds:.0f} s, "
           f"{'token required' if tokens else 'no token (loopback only)'}", file=sys.stderr, flush=True)
     try:
