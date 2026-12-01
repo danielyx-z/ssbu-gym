@@ -160,16 +160,17 @@ The uinput backend (`backend="uinput"`) is kept but is a dead end for two humans
 the controllers join and both hands work, but no "READY TO FIGHT" banner appears.
 
 **Other known behaviour**
-* **Reproducibility (measured 2026-12-01 on the author's machine).** With `SSBU_RL_DETERMINISTIC_RESET` on (the default
-  in the patched runtime), two human-controlled fighters given the same seed and inputs start bit-identical at every
-  reset (8 of 8 resets, 30 frames; 5 of 6 over 240 frames, the sixth began with a fighter still in the air, which
-  `Duel.reset` now retries). Before it was 0 of 15 from the first frame. The causes fixed: the game's other random
-  generators were not re-seeded, the synthetic pad was cached once per millisecond (input timing depended on the wall
-  clock), the observed vx/vy were wall-clock derivatives, and each fighter's match history (damage totals, the attack
-  record ring behind move staling) survived the rematch. Left: in a real match the same-seat games of one launch stay
-  identical for about 300 to 500 decisions, then a hit's damage can differ by one tick (1.2 %) and the games part
-  ways; a new launch differs earlier (decision 14 to 142). Per-fighter hit/collision state outside the restored
-  ranges is the suspect. The CPU keeps AI state across rematches and is not reproducible at all.
+* **Reproducibility (measured 2026-12-01 on the author's machine).** With `SSBU_RL_DETERMINISTIC_RESET` on (the default in
+  the patched runtime), two human-controlled fighters given the same seed and inputs start bit-identical at every reset
+  (8 of 8; before 0 of 15). Causes fixed: the game's other random generators were not re-seeded, one of them is drawn from
+  by a thread that races the game thread (now re-seeded every frame), the synthetic pad was cached once per millisecond,
+  the observed vx/vy were wall-clock derivatives, each fighter's match history (damage totals, the attack record ring
+  behind move staling) survived the rematch, a fighter left in the air by the last game, and the game picks the spawn
+  side at random per launch (player 1 is now always on +x). Result: dk_bc against starter, 2 games x 1500 decisions with
+  seats alternating, in 5 separate launches: 4 identical decision for decision (states and actions); the first launch
+  after a rebuild (cold shader cache) deviated by one frame at decision 499 to 705. A different seed plays differently
+  after the first hit. Not solved: that timing-dependent deviation, and the CPU, which keeps AI state across rematches
+  (its state is not in any region I could dump) and is not reproducible.
 * The CPU keeps its own state across rematches, so it can start an episode in
   the middle of an action. Our fighter always starts at rest.
 * A fighter that is about to respawn at the moment of a reset is handled by the

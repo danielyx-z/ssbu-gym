@@ -57,7 +57,7 @@ See section 3 and 5.
 | Leaks | fds / RSS over the soak | **FIXED** | +1 fd per episode (`SSBUGymEnv.close()` never closed the lockstep `ResetClient`); after the fix 9 -> 9 fds over 5 episodes, both `make_duel` and `make_env`. Python RSS +2 MB, game RSS +12 MB over 35 episodes |
 | Reset seed | `reset(seed=k)` reaches the game's RNG | **FIXED** | `reset(seed)` was ignored in lockstep (the seed given to `enable_lockstep` was always used): every episode of a match ran on one RNG stream, so "each seed on both sides" meant nothing. Test: `tests/test_hardening.py::ResetSeedTest` |
 | Determinism vs CPU | same seed, same first obs / trajectory | **FAIL (still, 2026-12-01)** | the CPU keeps its own state across rematches (first obs of the same seed differs only in the CPU: status 17 / 478 / 3, stick, `action_frame`). Ego side is identical. Runtime-side issue (see section 2, issue 1) |
-| Determinism, policy vs policy | same seed, same trajectory (3 runs each) | **PARTIAL (2026-12-01: start bit-identical 8/8; same seats identical for 300 to 500 decisions in one launch, then a 1.2 % hit tick differs; was 0/15)** | first state already differs by ~4e-6 in x (-35.999996 vs -35.999992); `dk_bc` vs `starter` diverges from step 4 (scores 17.1/10.1 vs other runs); two scripted pattern policies also differ; replaying after an unrelated episode differs. Magnitude over time not measured: `diag3.py` was queued but the game lock never came free (see section 6) |
+| Determinism, policy vs policy | same seed, same trajectory (3 runs each) | **MOSTLY PASS (2026-12-01: 4 of 5 launches identical for 2 games x 1500 decisions, states and actions; a cold first launch deviated by a frame; was 0/15)** | first state already differs by ~4e-6 in x (-35.999996 vs -35.999992); `dk_bc` vs `starter` diverges from step 4 (scores 17.1/10.1 vs other runs); two scripted pattern policies also differ; replaying after an unrelated episode differs. Magnitude over time not measured: `diag3.py` was queued but the game lock never came free (see section 6) |
 | Actions, both seats | stick L/R, A, B, X, Y, ZL, ZR, cstick, DPAD_L, MINUS, PLUS | PASS | seat 0 and seat 1: stick +-38..44 units in 12 decisions, jab = `attack`, B = `special_n`, X/Y = `jump`, ZL/ZR = `shield`, cstick = `smash`, DPAD_L = `taunt`; the idle opponent stays `idle`; PLUS leaves the game running (24 frames in 12 steps) |
 | Actions: docs wrong | `L` / `R` | FIXED (docs) | L and R are **grab**, not shield (docs said "ZL or L/R"). Docs corrected |
 | Seats | pad 0 moves only fighter 1, pad 1 only fighter 2 | PASS | `live_duel`: policy-vs-policy through the CLI, both fighters move in all 4 episodes (position range 70-130 units each) |
@@ -249,3 +249,23 @@ real dk_bc vs starter games, memory dumps of both fighters), all in the shared g
 * Public series: `runtime/patches/0003` carries the same changes (author rewritten to the noreply address for all three
   patches). `ssbu-recomp` `rl-private` commit `6bca448` has the same changes without the user's cmd-9 WIP.
 * A binary built from only the public series has not been run (the series is compiled with the build's flags only).
+
+### 2026-12-01 (late): determinism, second round
+
+* The earlier 1.2 % hit tick at decision ~420 to 500 was two things: the RNG seed (games with seeds 3, 4, 5, 6 legitimately
+  play differently after the first hit, reproducibly) and a racing consumer of generator-table entry 1 (draws by frame 100 of
+  the same seed: 96, 97, 102, 107; only that entry differed). Re-seeding entry 1 every frame from the seed and the frames
+  since the reset (bit 4) made launches agree: across launches the first difference moved from decision 14 or 142 to none in
+  1500.
+* A second launch-level difference: the game picks which side each fighter spawns on at random per launch; the runtime kept
+  that side for every reset. Player 1 is now always on +x (bit 5).
+* Tried and removed: restoring the fighter object's collision data chains (the three float arrays behind `obj+0x490/0x498`
+  as plain floats, and a larger set that hung the game at the second reset): no measurable effect.
+* Final check (`trace_duel.py`, dk_bc vs starter, 2 games x 1500, 5 launches): launches 2 to 5 identical in every state and
+  action; launch 1, the first after a hot relink, deviated at decision 705 (game 1) and 499 (game 2) by a one-frame status
+  and a 1.2 % tick. The same pattern showed in an arena run (run a of three). Suspected: timing under a cold shader cache.
+  Not verified.
+* Defaults: `SSBU_RL_DETERMINISTIC_RESET` = 63. The user's own training jobs run on this binary: spawn sides are now fixed
+  (P1 on +x), and the RNG, history and pad changes apply to them too.
+* `ssbu-recomp` commits `6bca448` and `073a38e` (rl-private, without the cmd-9 WIP); public series `runtime/patches/0003`.
+  A binary built from only the public series has not been run.

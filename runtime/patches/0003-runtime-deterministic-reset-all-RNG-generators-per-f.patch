@@ -1,44 +1,51 @@
-From c7834ac97dec2fa00953e2c62c25b8cc8d968c91 Mon Sep 17 00:00:00 2001
+From a56b982d544c32aded9390f7752ea5a7cf8ee7f9 Mon Sep 17 00:00:00 2001
 From: danielyxz <danielyxz@users.noreply.invalid>
 Date: Tue, 1 Dec 2026 13:34:56 -0700
-Subject: [PATCH 3/3] runtime: deterministic reset (all RNG generators, frame
- clock, settle, fighter match history), synthetic pad read per call, gate
- timeout, Linux link stubs
+Subject: [PATCH 3/3] runtime: deterministic reset (all RNG generators,
+ per-frame entry-1 reseed, frame clock, settle, fighter match history,
+ canonical spawn side), synthetic pad read per call, gate timeout, Linux link
+ stubs
 
 ---
- docs/RL_RUNTIME.md    |   6 ++
- runtime/debug_mode.c  | 140 ++++++++++++++++++++++++++++++++++++++++--
+ docs/RL_RUNTIME.md    |  12 ++++
+ runtime/debug_mode.c  | 159 ++++++++++++++++++++++++++++++++++++++++--
  runtime/nnhid.c       |  12 ++--
- runtime/r1_state.c    |  11 ++--
+ runtime/r1_state.c    |  11 +--
  tools/lifter/build.py |   1 -
- 5 files changed, 152 insertions(+), 18 deletions(-)
+ 5 files changed, 177 insertions(+), 18 deletions(-)
 
 diff --git a/docs/RL_RUNTIME.md b/docs/RL_RUNTIME.md
-index b8b3de8..3a99f64 100644
+index b8b3de8..69f6733 100644
 --- a/docs/RL_RUNTIME.md
 +++ b/docs/RL_RUNTIME.md
 @@ -14,6 +14,8 @@ a bot).  Everything is off unless `SSBU_RL=1`.  No game files are involved.
  | `SSBU_RL_RESET_STATUS=0` | do not force the WAIT status on reset (default: forced, so every episode starts clean) |
  | `SSBU_FIXED_SEED=<n>` | seed the match RNG at match start |
  | `SSBU_RL_P2SLOT=<n>` | with `SSBU_PAD_FROM_CTL=1` and a human player 2 (`p2=human` in `SSBU_DEBUG_MATCH`): give player 2 controller slot `n` (use 1) so it reads pad 1 of the pads block instead of pad 0 |
-+| `SSBU_RL_DETERMINISTIC_RESET=<mask>` | what a reset does so that the same seed gives the same episode (default 15; 0 = the plain rematch). bit 0: seed all of the game's random generators (the generator table and the second static one) from the episode seed; bit 1: restart the frame clock; bit 2: one frame after the reset, force WAIT, clear every speed and put the fighters back on their spawn points; bit 3: restore each fighter's match history (damage totals, counters, the attack record ring that drives move staling) from a snapshot taken at the first ready-go of the process |
++| `SSBU_RL_DETERMINISTIC_RESET=<mask>` | what a reset does so that the same seed gives the same episode (default 63; 0 = the plain rematch). bit 0: seed all of the game's random generators (the generator table and the second static one) from the episode seed; bit 1: restart the frame clock; bit 2: one frame after the reset, force WAIT, clear every speed and put the fighters back on their spawn points; bit 3: restore each fighter's match history (damage totals, counters, the attack record ring behind move staling) from a snapshot taken at the first ready-go of the process; bit 4: re-seed generator-table entry 1 every frame (a thread that races the game thread draws from it); bit 5: player 1 always spawns on the +x side (the game picks the side at random per launch) |
 +| `SSBU_GATE_TIMEOUT_S=<n>` | a client that died with the gate on leaves the game parked: after n seconds on one frame the gate switches itself off (default 0: wait for ever) |
  
  Control block commands (`cmd`, `arg0..3`): 1 set seed, 2 set pad, 3 clear pad.
  A reset is requested by incrementing `reset_seq`; the runtime sets `ack_seq`
-@@ -30,3 +32,7 @@ has it even if the installed headers lack the macro (the text parse of
+@@ -30,3 +32,13 @@ has it even if the installed headers lack the macro (the text parse of
  Status: the changes were built on top of an existing upstream build with the
  incremental host link and every changed file compiles with clang; a cold full
  build of this branch has not been run.
 +
 +## Determinism
 +
-+Two human-controlled fighters with the same seed and the same inputs give identical states with all bits of `SSBU_RL_DETERMINISTIC_RESET` on (measured: 5 of 6 resets bit-identical over 240 frames on the author's machine, the sixth left a fighter in the air). A CPU opponent keeps AI state between rematches and is not reproducible. Without `SSBU_PAD_FROM_CTL` the pad is still cached once per millisecond, so input timing depends on the wall clock.
++With all bits of `SSBU_RL_DETERMINISTIC_RESET` on and `SSBU_PAD_FROM_CTL=1`, two human-controlled fighters given the same seed
++and the same inputs start bit-identical at every reset. Measured on the author's machine: in 4 of 5 separate game launches,
++two policy-vs-policy games (dk_bc against starter, 1500 decisions each, seats alternating) were identical decision for
++decision, states and actions. The fifth launch, the first after a rebuild with a cold shader cache, deviated by one frame in a
++status change and one 1.2 % hit tick at decision 499 to 705; a timing-dependent race that this does not remove is the suspect.
++The seed matters: two seeds play differently after the first hit. A CPU opponent keeps AI state between rematches and is not
++reproducible. Without `SSBU_PAD_FROM_CTL` the pad is still cached once per millisecond, so input timing depends on the wall clock.
 diff --git a/runtime/debug_mode.c b/runtime/debug_mode.c
-index 8e7db2e..1dd0468 100644
+index 8e7db2e..0bb5b7a 100644
 --- a/runtime/debug_mode.c
 +++ b/runtime/debug_mode.c
-@@ -231,6 +231,8 @@ static uint64_t rl_acc(int i) {
+@@ -231,13 +231,18 @@ static uint64_t rl_acc(int i) {
      return obj ? sr64(obj + 0x20) : 0;
  }
  static float rl_f32(uint64_t a) { uint32_t v = 0; return safe_read(a, &v, 4) ? *(float *)&v : 0.0f; }
@@ -47,19 +54,21 @@ index 8e7db2e..1dd0468 100644
  static void rl_capture_spawn(void) {
      for (int i = 0; i < 2; i++) {
          uint64_t acc = rl_acc(i), pos = acc ? sr64(acc + 0x38) : 0;
-@@ -238,6 +240,7 @@ static void rl_capture_spawn(void) {
+         if (!pos) continue;
          for (int k = 0; k < 3; k++) g_rl_spawn[i][k] = rl_f32(pos + 0x30 + 4ull * (uint64_t)k);
      }
++    if (rl_det(32) && g_rl_spawn[0][0] < g_rl_spawn[1][0])
++        for (int k = 0; k < 3; k++) { float t = g_rl_spawn[0][k]; g_rl_spawn[0][k] = g_rl_spawn[1][k]; g_rl_spawn[1][k] = t; }
      g_rl_spawn_ok = 1;
 +    if (rl_det(8)) rl_hist_snapshot();
      printf("debug reset: spawn positions captured: (%g,%g,%g) (%g,%g,%g)\n", g_rl_spawn[0][0], g_rl_spawn[0][1], g_rl_spawn[0][2],
             g_rl_spawn[1][0], g_rl_spawn[1][1], g_rl_spawn[1][2]);
      fflush(stdout);
-@@ -347,6 +350,110 @@ static void rl_set_seed(uint32_t seed) {
+@@ -347,6 +352,125 @@ static void rl_set_seed(uint32_t seed) {
      g_rl_seed_echo = seed;
      printf("debug reset: RNG seed -> 0x%08x\n", seed); fflush(stdout);
  }
-+/* ---- deterministic reset (SSBU_RL_DETERMINISTIC_RESET; under SSBU_RL only).  Unset = all four bits below (15), 0 = off
++/* ---- deterministic reset (SSBU_RL_DETERMINISTIC_RESET; under SSBU_RL only).  Unset = all six bits below (63), 0 = off
 + * (the reset as before), any other number = that bit mask (research).
 + *   bit 0: the words rl_set_seed writes are only one of the game's random generators.  The game keeps a
 + *     table of xorshift128 generators (std::vector of 20-byte entries, 4 state words + a draw counter, at
@@ -74,10 +83,15 @@ index 8e7db2e..1dd0468 100644
 + *     episode N and N+1).  Snapshot those words of both fighters at the first ready-go of the process (a clean match) and
 + *     write them back at every reset.  The ranges were found by diffing the fighter entry between resets (all plain data,
 + *     no pointers).
++ *   bit 4: generator table entry 1 is drawn from by a thread that races the game thread (measured: 96, 97, 102, 107 draws by
++ *     frame 100 of the same seed), so its state differed between runs.  Re-seed it every frame from the episode seed and the
++ *     frames since the reset.
++ *   bit 5: the game picks which side each fighter spawns on at random per launch (the capture below keeps that side for every
++ *     reset of the launch).  Make it canonical: player 1 on the +x side, so two launches start the same.
 + *   bit 2: one frame after the reset (the queued WAIT status has then been entered, and entering it can leave a
 + *     speed), clear every speed again and put each fighter that is in WAIT exactly back on its spawn, facing the centre.
 + */
-+#define RL_DET_DEFAULT 15
++#define RL_DET_DEFAULT 63
 +#define RL_RNG_TABLE  0x71052c25b0ull
 +#define RL_RNG_STATIC 0x71052381b0ull
 +static int g_rl_det = -1;
@@ -137,6 +151,16 @@ index 8e7db2e..1dd0468 100644
 +            for (uint32_t o = g_rl_hist_rng[r][0], k = 0; o < g_rl_hist_rng[r][1]; o += 4, k++) wr32(e + o, g_rl_hist[i][r][k]);
 +    }
 +}
++
++static uint32_t g_rl_det_seed; static long long g_rl_det_base = -1;
++static void rl_det_entry1(long long frame) {
++    if (g_rl_det_base < 0 || !rl_det(16)) return;
++    uint64_t p = sr64(GA(RL_RNG_TABLE)), obj = p ? sr64(p) : 0, b = obj ? sr64(obj) : 0, e = obj ? sr64(obj + 8) : 0;
++    if (!b || e < b + 40 || (e - b) % 20) return;
++    uint32_t w[4]; rl_seed_words(g_rl_det_seed ^ (uint32_t)((frame - g_rl_det_base) * 2654435761ull), w);
++    for (int k = 0; k < 4; k++) wr32(b + 20 + 4ull * (uint64_t)k, w[k]);
++    wr32(b + 20 + 16, 0);
++}
 +static int g_rl_det_post;                                    /* bit 2: frames until rl_det_settle */
 +static void rl_det_settle(void) {
 +    if (!g_rl_spawn_ok) return;
@@ -166,7 +190,7 @@ index 8e7db2e..1dd0468 100644
  /* ---- two-player synthetic pads (/dev/shm/ssbu_pads.bin, SSBP v1) ----
   * Written by the client with a seq counter (odd while writing), read here once
   * per player-1 poll.  Layout: 24-byte header ("SSBP", version, seq, players,
-@@ -381,7 +488,9 @@ static void rl_pads_refresh(void) {
+@@ -381,7 +505,9 @@ static void rl_pads_refresh(void) {
      for (int t = 0; t < 8; t++) {
          uint32_t s1 = m[2];
          if (s1 & 1) continue;
@@ -176,7 +200,7 @@ index 8e7db2e..1dd0468 100644
          uint32_t s2 = m[2];
          if (s1 == s2) { g_rl_pads_ok = 1; return; }
      }
-@@ -522,8 +631,9 @@ static int rl_gate_ready(void) {
+@@ -522,8 +648,9 @@ static int rl_gate_ready(void) {
      if (g_gate_on < 0) rl_gate_init();
      return g_gate_on > 0 && g_gate;
  }
@@ -188,7 +212,7 @@ index 8e7db2e..1dd0468 100644
  }
  static void rl_gate_arm(long long frame) {
      if (!rl_gate_ready() || !(g_gate->flags & 1u)) return;
-@@ -544,14 +654,25 @@ static void rl_gate_frame(long long frame) {
+@@ -544,14 +671,26 @@ static void rl_gate_frame(long long frame) {
      if (!g->enable || f < g->limit) { g->blocked = ~0ull; return; }
      g->blocked = f;                                    /* parked: the state in memory is frame f's result */
      MemoryBarrier();
@@ -210,11 +234,12 @@ index 8e7db2e..1dd0468 100644
  }
  static void rl_poll(long long frame) {                      /* once per presented frame, on the game thread */
      if (!rl_init() || !g_rl_ctl) return;
++    rl_det_entry1(frame);
 +    if (g_rl_det_post > 0 && --g_rl_det_post == 0) rl_det_settle();      /* deterministic reset bit 2 */
      {   /* the spawn positions of this match, read at its first ready-go (the fighters stand there then) */
          uint64_t impl = rl_impl(); uint8_t go = 0;
          int on = impl && safe_read(impl + 0xd2, &go, 1) && go;
-@@ -569,10 +690,19 @@ static void rl_poll(long long frame) {                      /* once per presente
+@@ -569,10 +708,20 @@ static void rl_poll(long long frame) {                      /* once per presente
              g_rl_stage = 1;
              return;
          }
@@ -230,6 +255,7 @@ index 8e7db2e..1dd0468 100644
 +                rl_reset_fighters();
 +                if (have) rl_set_seed(gseed);
 +                if (have && rl_det(1)) rl_det_reseed(gseed);
++                if (have) { g_rl_det_seed = gseed; g_rl_det_base = frame; }
 +                if (rl_det(8)) rl_hist_restore();
 +                if (rl_det(2)) frame_clock_rebase();
 +                if (rl_det(4)) g_rl_det_post = 1;
