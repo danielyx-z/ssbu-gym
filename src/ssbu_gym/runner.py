@@ -80,6 +80,8 @@ class Config:
     decisions: int = 100                    # synthetic decisions the check runs
     window: tuple | None = None             # game window size (w, h)
     record_video: bool = True
+    max_video_seconds: float = record.MAX_SECONDS   # the video is the first N seconds of the match
+    max_spool_bytes: int = 5 << 30                  # oldest finished jobs go first when the spool is bigger
 
     def __post_init__(self):
         self.spool = os.path.abspath(os.path.expanduser(self.spool))
@@ -88,7 +90,8 @@ class Config:
         for name in ("episodes", "steps", "max_queue", "per_client_active", "per_client_per_hour"):
             if int(getattr(self, name)) < 1:
                 raise RunnerError(f"{name} must be at least 1")
-        for name in ("max_match_seconds", "startup_timeout", "job_timeout", "max_upload_bytes"):
+        for name in ("max_match_seconds", "startup_timeout", "job_timeout", "max_upload_bytes",
+                     "max_video_seconds", "max_spool_bytes"):
             if float(getattr(self, name)) <= 0:
                 raise RunnerError(f"{name} must be positive")
 
@@ -113,7 +116,7 @@ class Backends:
     """What touches the outside world; every field is replaceable in tests."""
     validate: Callable[[str], tuple]         # zip path -> (ok, readable lines); runs the policy sandboxed
     make_policy: Callable[[str], Any]        # submission directory -> policy (reset/act/close)
-    start_game: Callable[[str], Any]         # match string -> a started game (make_duel/stop)
+    make_game: Callable[[str], Any]          # match string -> a game, not started yet (start/make_duel/stop)
     make_recorder: Callable[[str], Any]      # video path -> start() -> bool, stop() -> RecordResult, abort()
 
 
@@ -123,12 +126,11 @@ def default_backends(cfg: Config) -> Backends:
         ok = participant.check(path, decisions=cfg.decisions, sandbox=True, out=lines.append)
         return ok, lines
 
-    def start_game(matchstr: str):
-        return launch.Game(matchstr, speed=4, window=cfg.window,
-                           log=lambda m: log.info("game: %s", m)).start(attempts=2, menu_timeout=60.0)
+    def make_game(matchstr: str):
+        return launch.Game(matchstr, speed=4, window=cfg.window, log=lambda m: log.info("game: %s", m))
 
     return Backends(validate=validate, make_policy=lambda d: sandbox.SandboxedPolicy(d),
-                    start_game=start_game, make_recorder=lambda p: record.Recorder(p))
+                    make_game=make_game, make_recorder=lambda p: record.Recorder(p, max_seconds=cfg.max_video_seconds))
 
 
 # -- helpers ------------------------------------------------------------------------------------
@@ -146,6 +148,15 @@ def parse_opponent(spec: str) -> tuple:
     if not m:
         raise RunnerError(f"bad opponent {spec!r}")
     return int(m.group(1)), m.group(2) or "donkey"
+
+
+def _recorder_call(fn: Callable[[], Any], failed: Any) -> Any:
+    """A recorder problem never fails a job: whatever it raises, the match goes on without a video."""
+    try:
+        return fn()
+    except Exception:                                      # noqa: BLE001
+        log.exception("the recorder failed")
+        return failed
 
 
 def check_zip(path: str) -> str | None:
@@ -331,10 +342,11 @@ class Service:
         return None
 
     def _check_limits(self, client: str, mine: int) -> None:
-        busy = len(self._active(client)) + self._uploads.get(client, 0) - mine
-        if busy >= self.cfg.per_client_active:
-            raise Rejected(429, "you already have a job queued or running: wait for it to finish "
-                                f"(at most {self.cfg.per_client_active} at a time)")
+        active = self._active(client)
+        if len(active) + self._uploads.get(client, 0) - mine >= self.cfg.per_client_active:
+            raise Rejected(429, "you already have a job queued or running"
+                                + (f" (job {active[0].id})" if active else "")
+                                + f": wait for it to finish (at most {self.cfg.per_client_active} at a time)")
         if len(self._active()) + sum(self._uploads.values()) - mine >= self.cfg.max_queue:
             raise Rejected(429, f"the queue is full ({self.cfg.max_queue} jobs): try again later")
         hour = self.wall() - 3600
@@ -531,17 +543,23 @@ class Service:
         char = manifest.get("character", "donkey")
         level, cpu_char = parse_opponent(cfg.opponent)
         matchstr = launch.solo_match(level, char, cpu_char)
-        policy = be.make_policy(directory)
+        try:
+            policy = be.make_policy(directory)
+        except sandbox.SandboxError as exc:                # passed the check, but does not load in the match
+            raise submission.SubmissionError(str(exc)) from None
         ctx.track(policy.close)
         holder: dict = {"game": None}
 
         def start_game():
+            if ctx.reason is not None:
+                raise JobAborted(ctx.reason)                # no restarts after the supervisor gave up
+            game = holder["game"] = be.make_game(matchstr)
+            ctx.track(game.stop)                            # so a start-up that hangs can be killed
             ctx.set_phase("starting")
             try:
-                game = holder["game"] = be.start_game(matchstr)
+                game.start(attempts=2, menu_timeout=60.0)
             finally:
                 ctx.set_phase("playing")
-            ctx.track(game.stop)
 
         def stop_game():
             game, holder["game"] = holder["game"], None
@@ -568,15 +586,15 @@ class Service:
             start_game()
             if recorder is not None:                       # from the first episode, not the menu walk
                 ctx.track(recorder.abort)
-                recording = recorder.start()
+                recording = _recorder_call(recorder.start, False)
                 if not recording:
-                    video = record.RecordResult(False, recorder.reason)
+                    video = record.RecordResult(False, getattr(recorder, "reason", "") or "the recorder failed")
             deadline = self.clock() + cfg.max_match_seconds
             res = match.play_match(policy, duel.CPU(level), make, episodes=cfg.episodes, seed=cfg.seed,
                                    on_infra_error=infra, deadline=deadline, clock=self.clock)
         finally:
             if recording:
-                video = recorder.stop()
+                video = _recorder_call(recorder.stop, record.RecordResult(False, "the recorder failed"))
             stop_game()
             policy.close()
         scored = [e for e in res.episodes if not e.void]
@@ -613,6 +631,8 @@ class Service:
                 "summary": res.summary(), "episodes": episodes,
                 "hosted": {"job": job.id, "sha256": job.sha256, "time_capped": capped, "video": video.ok,
                            "video_reason": "" if video.ok else video.reason,
+                           "video_seconds": video.seconds if video.ok else 0.0,
+                           "video_truncated": bool(video.ok and video.truncated),
                            "max_match_seconds": cfg.max_match_seconds}}
 
     @staticmethod
@@ -626,9 +646,37 @@ class Service:
             text += "; incomplete (a game failure voided an episode): not rankable"
         if s["faults"]["a"]:
             text += f"; {s['faults']['a']} policy fault(s)"
+        h = out["hosted"]
+        if h["video"] and h["video_truncated"]:
+            text += f"; the video shows the first {h['video_seconds']:.0f} s of the match"
         return text
 
     # -- retention -------------------------------------------------------------------------------
+    def _spool_bytes(self) -> int:
+        total = 0
+        for root, _, files in os.walk(self.cfg.spool):
+            for f in files:
+                try:
+                    total += os.lstat(os.path.join(root, f)).st_size
+                except OSError:
+                    pass
+        return total
+
+    def _enforce_budget(self) -> None:
+        """Over ``max_spool_bytes``: delete the oldest finished jobs (never a queued or running one)."""
+        if self._spool_bytes() <= self.cfg.max_spool_bytes:
+            return
+        with self._lock:
+            done = sorted((j for j in self._jobs.values() if j.status in TERMINAL),
+                          key=lambda j: j.finished or j.created)
+        for j in done:
+            with self._lock:
+                self._jobs.pop(j.id, None)
+            shutil.rmtree(os.path.join(self.jobs_dir, j.id), ignore_errors=True)
+            log.info("spool over budget: deleted job %s", j.id)
+            if self._spool_bytes() <= self.cfg.max_spool_bytes:
+                break
+
     def cleanup(self) -> int:
         """Delete finished jobs older than ``keep_hours`` and stray spool files; returns jobs removed."""
         cutoff = self.wall() - self.cfg.keep_hours * 3600
@@ -638,6 +686,7 @@ class Service:
                 del self._jobs[j.id]
         for j in old:
             shutil.rmtree(os.path.join(self.jobs_dir, j.id), ignore_errors=True)
+        self._enforce_budget()
         stale = self.wall() - 3600                         # leftovers of a crash or an abandoned upload
         for directory in (self.jobs_dir, self.incoming):
             for name in os.listdir(directory):

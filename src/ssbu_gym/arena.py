@@ -23,7 +23,7 @@ import shutil
 import sys
 import time
 
-from ssbu_gym import duel, launch, manifest, match, participant, runtime, sandbox, submission
+from ssbu_gym import duel, launch, manifest, match, participant, runner_cli, runtime, sandbox, submission
 
 EPISODE_STEPS = 900       # decisions per episode (30 s of game time); pinned in the manifest
 
@@ -288,7 +288,10 @@ def main(argv=None) -> int:
     r.add_argument("--out")
     r.add_argument("--no-sandbox", action="store_true")
     r.add_argument("--window", help="game window size, e.g. 1600x900")
+    runner_cli.add_parsers(sub)
     a = ap.parse_args(argv)
+    if a.cmd in ("serve", "submit"):
+        return runner_cli.dispatch(a)
     if a.cmd == "validate":
         rep = submission.validate(a.submission, a.decisions, sandbox=not a.no_sandbox)
         print("\n".join(rep.lines()))

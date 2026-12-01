@@ -1,0 +1,9 @@
+.git
+**/__pycache__
+*.egg-info
+.pytest_cache
+tests
+docs
+tools
+*.zip
+*.mp4

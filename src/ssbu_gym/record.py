@@ -5,7 +5,8 @@
     ...                         # play
     result = rec.stop()         # RecordResult(ok, reason, path, size, encoder)
 
-A recorder problem (no ffmpeg, no display, ffmpeg crashing or ignoring ``q``, a too big file) never
+The video is the first ``max_seconds`` (default 60) of the match: the recorder finishes the file by
+itself at that point and the caller plays on.  A recorder problem (no ffmpeg, no display, ffmpeg crashing or ignoring ``q``, a too big file) never
 raises and never blocks for long: the caller plays on and reports ``video: false`` with the reason.
 The window is located with ``xdotool`` (as the live view does); without it a fixed region is grabbed.
 Only the screen is read: the recorder never touches the game or its memory.
@@ -16,11 +17,14 @@ import os
 import shutil
 import signal
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from typing import Callable
 
-MAX_SECONDS = 190                  # hard stop inside ffmpeg (-t): a 180 s match plus slack
-MAX_BYTES = 100 * 1024 * 1024      # ffmpeg stops writing there (-fs); a bigger file is discarded
+MAX_SECONDS = 60                   # the video is the first minute of the match
+SAFETY_SECONDS = 5                 # ffmpeg's own hard stop (-t) is the limit plus this
+MAX_BYTES = 50 * 1024 * 1024       # ffmpeg stops writing there (-fs); a bigger file is discarded (60 s is a few MB)
 FALLBACK_REGION = (0, 0, 1280, 720)    # (x, y, width, height) when the window cannot be located
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
 NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]
@@ -33,6 +37,8 @@ class RecordResult:
     path: str | None = None
     size: int = 0
     encoder: str = ""
+    seconds: float = 0.0           # length of the recording
+    truncated: bool = False        # it stopped at the time limit while the match went on
 
 
 def game_window_region() -> tuple | None:
@@ -68,19 +74,24 @@ class Recorder:
     def __init__(self, path: str, *, display: str | None = None, ffmpeg: str = "ffmpeg", fps: int = 30,
                  region: tuple | None = None, fallback_region: tuple = FALLBACK_REGION,
                  locate: Callable[[], tuple | None] = game_window_region,
-                 max_seconds: int = MAX_SECONDS, max_bytes: int = MAX_BYTES,
+                 max_seconds: float = MAX_SECONDS, max_bytes: int = MAX_BYTES,
                  stop_timeout: float = 10.0, start_check: float = 1.0):
         self.path = path
         self.display = display or os.environ.get("DISPLAY") or ":0"
         self.ffmpeg, self.fps = ffmpeg, int(fps)
         self.region, self.fallback_region, self.locate = region, tuple(fallback_region), locate
-        self.max_seconds, self.max_bytes = int(max_seconds), int(max_bytes)
+        self.max_seconds, self.max_bytes = float(max_seconds), int(max_bytes)
         self.stop_timeout, self.start_check = float(stop_timeout), float(start_check)
         self.reason = ""
         self.encoder = ""
         self._proc: subprocess.Popen | None = None
         self._log_path = path + ".ffmpeg.log"
         self._log = None
+        self._timer: threading.Timer | None = None
+        self._t0 = 0.0
+        self._truncated = False
+        self._seconds = 0.0
+        self._lock = threading.Lock()
 
     def _fail(self, why: str) -> bool:
         self.reason = why
@@ -105,7 +116,7 @@ class Recorder:
             cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                    "-f", "x11grab", "-framerate", str(self.fps), "-draw_mouse", "0",
                    "-video_size", f"{w}x{h}", "-i", f"{self.display}+{x},{y}",
-                   "-t", str(self.max_seconds), *enc, "-pix_fmt", "yuv420p",
+                   "-t", f"{self.max_seconds + SAFETY_SECONDS:g}", *enc, "-pix_fmt", "yuv420p",
                    "-movflags", "+faststart", "-fs", str(self.max_bytes), "-f", "mp4", self.path + ".part"]
             self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                           stderr=self._log, env=env, start_new_session=True)
@@ -115,8 +126,27 @@ class Recorder:
         try:                                                   # a bad display makes ffmpeg exit at once
             self._proc.wait(timeout=self.start_check)
         except subprocess.TimeoutExpired:
+            self._t0 = time.monotonic()
+            self._timer = threading.Timer(self.max_seconds, self._limit_reached)
+            self._timer.daemon = True
+            self._timer.start()
             return True
         return self._fail(f"ffmpeg exited at start: {self._tail() or 'no message'}")
+
+    @staticmethod
+    def _quit(proc: subprocess.Popen) -> None:
+        """Ask ffmpeg to finish the file (``q`` on stdin); does not wait."""
+        try:
+            proc.stdin.write(b"q\n")
+            proc.stdin.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def _limit_reached(self) -> None:
+        with self._lock:
+            if self._proc is not None and not self._truncated:
+                self._truncated, self._seconds = True, self.max_seconds
+                self._quit(self._proc)
 
     def _tail(self) -> str:
         try:
@@ -130,9 +160,10 @@ class Recorder:
             self._log.close()
             self._log = None
 
-    def _wait(self, seconds: float) -> bool:
+    @staticmethod
+    def _wait(proc: subprocess.Popen, seconds: float) -> bool:
         try:
-            self._proc.wait(timeout=seconds)
+            proc.wait(timeout=seconds)
             return True
         except subprocess.TimeoutExpired:
             return False
@@ -140,30 +171,32 @@ class Recorder:
     def stop(self) -> RecordResult:
         """Stop and finish the file: ``q`` on stdin, then SIGINT, then kill.  A killed recording has no
         index and is discarded."""
-        proc, self._proc = self._proc, None
-        if proc is None:
-            return RecordResult(False, self.reason or "not recording", encoder=self.encoder)
+        if self._timer is not None:
+            self._timer.cancel()
+        with self._lock:
+            proc, self._proc = self._proc, None
+            if proc is None:
+                return RecordResult(False, self.reason or "not recording", encoder=self.encoder)
+            truncated = self._truncated
+            seconds = self._seconds if truncated else min(self.max_seconds, time.monotonic() - self._t0)
+            if not truncated:
+                self._quit(proc)
         part = self.path + ".part"
         graceful = proc.poll() is not None
         if not graceful:
-            try:
-                proc.stdin.write(b"q\n")
-                proc.stdin.flush()
-            except (OSError, ValueError):
-                pass
-            graceful = self._wait(self.stop_timeout)
+            graceful = self._wait(proc, self.stop_timeout)
         if not graceful:
             try:
                 os.killpg(proc.pid, signal.SIGINT)
             except (ProcessLookupError, PermissionError):
                 pass
-            graceful = self._wait(min(5.0, self.stop_timeout))
+            graceful = self._wait(proc, min(5.0, self.stop_timeout))
         if not graceful:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 proc.kill()
-            self._wait(5.0)
+            self._wait(proc, 5.0)
         try:
             proc.stdin.close()
         except (OSError, ValueError):
@@ -181,7 +214,7 @@ class Recorder:
             if size > self.max_bytes:
                 return self._discard(part, f"the video is larger than {self.max_bytes >> 20} MB")
             os.replace(part, self.path)
-            return RecordResult(True, "", self.path, size, self.encoder)
+            return RecordResult(True, "", self.path, size, self.encoder, round(seconds, 1), truncated)
         finally:
             try:
                 os.unlink(self._log_path)
@@ -198,7 +231,10 @@ class Recorder:
 
     def abort(self) -> None:
         """Kill ffmpeg now (the job was cancelled); nothing is kept."""
-        proc, self._proc = self._proc, None
+        if self._timer is not None:
+            self._timer.cancel()
+        with self._lock:
+            proc, self._proc = self._proc, None
         if proc is not None and proc.poll() is None:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)

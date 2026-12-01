@@ -1,0 +1,29 @@
+# Run from the ssbu-gym directory:   docker compose -f docker/docker-compose.yml up --build -d
+# Set before: RECOMP=/path/to/ssbu-recomp (built from your dump, with the RL patches: `ssbu-arena runtime build`)
+#             TOKENS=/path/to/tokens.txt (one bearer token per line)
+services:
+  runner:
+    build: {context: .., dockerfile: docker/Dockerfile}
+    restart: unless-stopped
+    user: "${UID:-1000}:${GID:-1000}"          # must be able to write the recomp's build-linux/cache and userdata
+    ipc: private                               # its OWN /dev/shm: the game's ssbu_*.bin files stay inside
+    network_mode: bridge
+    ports: ["127.0.0.1:8080:8080"]             # localhost only; put a TLS proxy / tunnel in front
+    gpus: all                                  # NVIDIA container toolkit; the game renders with Vulkan
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: all
+      SSBU_RUNNER_TOKEN_FILE: /run/tokens.txt
+      SSBU_SAVE_BACKUP: ""
+    command: ["ssbu-arena", "serve", "--allow-public", "--max-video-seconds", "60", "--max-spool-gb", "5"]
+    volumes:
+      - ${RECOMP:?set RECOMP to the ssbu-recomp checkout}:/recomp                   # needs write: build-linux/cache, logs
+      - ${DUMP:-/nonexistent}:${DUMP:-/nonexistent}:ro                              # if state.json points at your dump elsewhere
+      - ${TOKENS:?set TOKENS to a token file}:/run/tokens.txt:ro
+      - /usr/local/lib/libSDL3.so.0:/usr/local/lib/libSDL3.so.0:ro                  # host SDL3 build (not packaged for 24.04)
+      - runner_spool:/spool
+      - runner_home:/home/runner                                                    # the game's own save/userdata
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  runner_spool:
+  runner_home:

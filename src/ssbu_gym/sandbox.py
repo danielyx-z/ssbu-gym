@@ -104,9 +104,12 @@ class SandboxedPolicy:
         self._buf = b""
 
         def drain(stream, tail):
-            try:
-                for line in stream:
-                    tail.append(line[:300].decode("utf-8", "replace"))
+            try:                                           # in chunks: one endless line must not fill the host's memory
+                while True:
+                    chunk = stream.read(65536)
+                    if not chunk:
+                        break
+                    tail.append(chunk[-300:].decode("utf-8", "replace"))
             except (ValueError, OSError):
                 pass
         self._err_thread = threading.Thread(target=drain, args=(self.proc.stderr, self._err_tail),

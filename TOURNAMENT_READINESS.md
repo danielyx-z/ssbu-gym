@@ -168,6 +168,11 @@ The game needs a display (`:0`); one game at a time per machine.
 * Confirm the Donkey Kong mirror rule (docs say "assumed, not confirmed").
 * Faster menu-walk recovery (issue 2).
 
+**Update (hosted runner, offline only):** `ssbu-arena serve` / `submit` (`runner.py`, `server.py`, `record.py`,
+`docs/HOSTED.md`) now implement the queue, the 180 s match cap (`match.play_match(deadline=...)`, `time_capped` episodes),
+one game at a time under the game lock, per-job caps and a 60 s video. Tested only with fakes and a fake `ffmpeg`; **never run
+against the real game or a real screen**. Hosted results are marked not rankable.
+
 ## 5. Changes made in this pass (all in `ssbu-gym`)
 
 | File | Change |

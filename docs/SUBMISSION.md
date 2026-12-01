@@ -27,7 +27,7 @@ my_submission/
 | `version` | yes | your version string |
 | `entry` | yes | `"module:Class"`, e.g. `"policy:Policy"` |
 | `author`, `description` | no | free text |
-| `character` | no | only `"donkey"` is supported (see section 6) |
+| `character` | no | `"donkey"` for the tournament (section 6). The engine can run other fighters, but the event's rules decide |
 | `requires` | no | packages you import, for the host to check (`numpy`, `ssbu-gym` are always there) |
 
 Zip files may hold the files at the top level or inside one folder. Unsafe paths

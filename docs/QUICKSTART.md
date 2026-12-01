@@ -81,7 +81,8 @@ ssbu-arena run mybot --opponent other_bot.zip --episodes 6     # against another
 ```
 
 This needs the game built from **your own** dump and the runtime with the RL patches: see `docs/ENVIRONMENT.md`.
-Without it, send your zip to the organiser, who runs the matches.
+No game? `ssbu-arena submit mybot --server http://host:8080 --wait` sends the bot to a hosted runner and brings back
+`result.json` and a 60 s video (dev feedback only, not rankable; see `docs/HOSTED.md`). Otherwise send your zip to the organiser.
 
 ## Training a network (reinforcement learning, behaviour cloning ...)
 

@@ -8,7 +8,7 @@ someone else's policy.
 > **Status: work in progress, local only.** Playing a policy against the CPU and
 > against another policy both work on the real game (launch, menus, lockstep,
 > reset, scoring, match runner, sample submission; 13 live tests). The sandbox
-> and the `ssbu-arena` CLI (`validate`, `doctor`, `run`) work; the hosted runner is not built. See "Status" in `docs/ENVIRONMENT.md`.
+> and the `ssbu-arena` CLI (`validate`, `doctor`, `run`) work; the hosted runner exists but was only tested offline (`docs/HOSTED.md`). See "Status" in `docs/ENVIRONMENT.md`.
 
 ## Make a submission in five minutes (no game needed)
 
@@ -48,6 +48,25 @@ class Policy:
 ```
 
 Put it in a folder with a `submission.json`, and that folder is a submission.
+
+## The rules (tournament defaults)
+
+| | |
+|---|---|
+| Character | **Donkey Kong, mirror match** (both sides). This is the current plan and is *not final*; the organiser announces it. The engine can run 18 characters (Mario, Link, Samus, Pikachu, R.O.B., Cloud, Ganondorf, Roy, Fox, Sheik, Mega Man, Snake, Peach, Diddy Kong, Toon Link, Villager, Donkey Kong, Falco, checked on the game), but `submission.json`'s `character` should say `"donkey"` unless the event says otherwise. |
+| Stage | **Final Destination only** (`stage=end`): flat, no platforms, ledges at x = ±83.6, no hazards |
+| Items, hazards | off |
+| Stocks, timer | 255 stocks and 999 minutes: the episode length ends a match, not a last stock |
+| Episode | 900 decisions = 30 s of game time; a decision is 2 game frames (30 per second); the game waits for your bot |
+| Opponent | the level-7 CPU, or another submission. Against another bot, sides alternate and every seed is played on both sides |
+| Score | `damage dealt − damage taken + 500 × (opponent deaths − your deaths)`; higher match total wins |
+| Limits | 250 ms per decision (more than 10 % late in an episode is a fault); 10 s hard limit per call; 200 MB, 5000 files; 4 GB memory |
+| Sandbox | numpy and `ssbu_gym` only; no network, no file writes, no new processes |
+| Faults | a crash, bad action (NaN, wrong shape), hang or too many late decisions ends the episode and costs 500 points |
+| Buttons | A B X Y L R ZL ZR PLUS MINUS DPAD_L DPAD_R. **L/R are grab, ZL/ZR shield**, PLUS is ignored |
+| Not exact | live results are not bit-for-bit repeatable (the CPU keeps state between episodes); match totals are what count |
+
+Full details: [`docs/SUBMISSION.md`](docs/SUBMISSION.md) sections 4 to 6.
 
 ## Documents
 

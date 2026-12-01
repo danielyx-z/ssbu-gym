@@ -32,7 +32,7 @@ PY
 
 hr "R2 game killed mid-match (episode 2 of 3, 600 steps)"
 cp -f $GOOD $SAVE
-( ssbu-arena run $G/examples/dk_bc --opponent cpu:7 --episodes 3 --steps 600 --seed 1 --out /tmp/sg_logs/R2.json > /tmp/sg_logs/R2.out 2>&1 ) &
+( PYTHONUNBUFFERED=1 ssbu-arena run $G/examples/dk_bc --opponent cpu:7 --episodes 3 --steps 600 --seed 1 --out /tmp/sg_logs/R2.json > /tmp/sg_logs/R2.out 2>&1 ) &   # unbuffered: otherwise "episode 1:" only appears when the run is over and the kill misses
 APID=$!
 for i in $(seq 1 400); do grep -q "^episode 1:" /tmp/sg_logs/R2.out 2>/dev/null && break; sleep 1; done
 sleep 5
