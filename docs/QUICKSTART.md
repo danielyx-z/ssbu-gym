@@ -93,4 +93,4 @@ Train on your own machine with whatever you like, then export to numpy: `docs/TR
 
 Per episode: `damage dealt - damage taken + 500 x (opponent deaths - your deaths)`. A match is several episodes with sides
 alternating on the same seeds. Details, limits and what counts as a fault: `docs/SUBMISSION.md`. Results from live
-play are not bit-for-bit repeatable (see "Known behaviour" in `docs/ENVIRONMENT.md`); totals over a match are what count.
+play are only partly repeatable (see "Other known behaviour" in `docs/ENVIRONMENT.md`); totals over a match are what count.

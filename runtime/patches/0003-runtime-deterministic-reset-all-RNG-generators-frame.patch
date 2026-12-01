@@ -1,0 +1,328 @@
+From c7834ac97dec2fa00953e2c62c25b8cc8d968c91 Mon Sep 17 00:00:00 2001
+From: danielyxz <danielyxz@users.noreply.invalid>
+Date: Tue, 1 Dec 2026 13:34:56 -0700
+Subject: [PATCH 3/3] runtime: deterministic reset (all RNG generators, frame
+ clock, settle, fighter match history), synthetic pad read per call, gate
+ timeout, Linux link stubs
+
+---
+ docs/RL_RUNTIME.md    |   6 ++
+ runtime/debug_mode.c  | 140 ++++++++++++++++++++++++++++++++++++++++--
+ runtime/nnhid.c       |  12 ++--
+ runtime/r1_state.c    |  11 ++--
+ tools/lifter/build.py |   1 -
+ 5 files changed, 152 insertions(+), 18 deletions(-)
+
+diff --git a/docs/RL_RUNTIME.md b/docs/RL_RUNTIME.md
+index b8b3de8..3a99f64 100644
+--- a/docs/RL_RUNTIME.md
++++ b/docs/RL_RUNTIME.md
+@@ -14,6 +14,8 @@ a bot).  Everything is off unless `SSBU_RL=1`.  No game files are involved.
+ | `SSBU_RL_RESET_STATUS=0` | do not force the WAIT status on reset (default: forced, so every episode starts clean) |
+ | `SSBU_FIXED_SEED=<n>` | seed the match RNG at match start |
+ | `SSBU_RL_P2SLOT=<n>` | with `SSBU_PAD_FROM_CTL=1` and a human player 2 (`p2=human` in `SSBU_DEBUG_MATCH`): give player 2 controller slot `n` (use 1) so it reads pad 1 of the pads block instead of pad 0 |
++| `SSBU_RL_DETERMINISTIC_RESET=<mask>` | what a reset does so that the same seed gives the same episode (default 15; 0 = the plain rematch). bit 0: seed all of the game's random generators (the generator table and the second static one) from the episode seed; bit 1: restart the frame clock; bit 2: one frame after the reset, force WAIT, clear every speed and put the fighters back on their spawn points; bit 3: restore each fighter's match history (damage totals, counters, the attack record ring that drives move staling) from a snapshot taken at the first ready-go of the process |
++| `SSBU_GATE_TIMEOUT_S=<n>` | a client that died with the gate on leaves the game parked: after n seconds on one frame the gate switches itself off (default 0: wait for ever) |
+ 
+ Control block commands (`cmd`, `arg0..3`): 1 set seed, 2 set pad, 3 clear pad.
+ A reset is requested by incrementing `reset_seq`; the runtime sets `ack_seq`
+@@ -30,3 +32,7 @@ has it even if the installed headers lack the macro (the text parse of
+ Status: the changes were built on top of an existing upstream build with the
+ incremental host link and every changed file compiles with clang; a cold full
+ build of this branch has not been run.
++
++## Determinism
++
++Two human-controlled fighters with the same seed and the same inputs give identical states with all bits of `SSBU_RL_DETERMINISTIC_RESET` on (measured: 5 of 6 resets bit-identical over 240 frames on the author's machine, the sixth left a fighter in the air). A CPU opponent keeps AI state between rematches and is not reproducible. Without `SSBU_PAD_FROM_CTL` the pad is still cached once per millisecond, so input timing depends on the wall clock.
+diff --git a/runtime/debug_mode.c b/runtime/debug_mode.c
+index 8e7db2e..1dd0468 100644
+--- a/runtime/debug_mode.c
++++ b/runtime/debug_mode.c
+@@ -231,6 +231,8 @@ static uint64_t rl_acc(int i) {
+     return obj ? sr64(obj + 0x20) : 0;
+ }
+ static float rl_f32(uint64_t a) { uint32_t v = 0; return safe_read(a, &v, 4) ? *(float *)&v : 0.0f; }
++static int rl_det(int bit);
++static void rl_hist_snapshot(void);
+ static void rl_capture_spawn(void) {
+     for (int i = 0; i < 2; i++) {
+         uint64_t acc = rl_acc(i), pos = acc ? sr64(acc + 0x38) : 0;
+@@ -238,6 +240,7 @@ static void rl_capture_spawn(void) {
+         for (int k = 0; k < 3; k++) g_rl_spawn[i][k] = rl_f32(pos + 0x30 + 4ull * (uint64_t)k);
+     }
+     g_rl_spawn_ok = 1;
++    if (rl_det(8)) rl_hist_snapshot();
+     printf("debug reset: spawn positions captured: (%g,%g,%g) (%g,%g,%g)\n", g_rl_spawn[0][0], g_rl_spawn[0][1], g_rl_spawn[0][2],
+            g_rl_spawn[1][0], g_rl_spawn[1][1], g_rl_spawn[1][2]);
+     fflush(stdout);
+@@ -347,6 +350,110 @@ static void rl_set_seed(uint32_t seed) {
+     g_rl_seed_echo = seed;
+     printf("debug reset: RNG seed -> 0x%08x\n", seed); fflush(stdout);
+ }
++/* ---- deterministic reset (SSBU_RL_DETERMINISTIC_RESET; under SSBU_RL only).  Unset = all four bits below (15), 0 = off
++ * (the reset as before), any other number = that bit mask (research).
++ *   bit 0: the words rl_set_seed writes are only one of the game's random generators.  The game keeps a
++ *     table of xorshift128 generators (std::vector of 20-byte entries, 4 state words + a draw counter, at
++ *     ***0x71052c25b0; app::random / sv_math::rand use entry 6, the CPU AI's ai_random entry 4, sv_math::rand picks
++ *     others by hash) and a second static generator at 0x71052381b0.  The match set-up seeds all of them from one
++ *     32-bit seed (0x7101342890: every entry the same 4 words, counter 0, the seed at *table + 24; 0x710366d110 the
++ *     static one); a rematch does not, so they ran on across episodes.  Seed them all from the episode seed with the
++ *     game's own initialisation.
++ *   bit 1: restart the frame clock (GetSystemTick / steady clock) at the reset, as at a match start.
++ *   bit 3: the fighter records keep a per-fighter match history across the rematch: damage dealt/taken totals, counters and the
++ *     attack-record ring (the staling queue: a repeated move deals less damage, so the same input did different damage in
++ *     episode N and N+1).  Snapshot those words of both fighters at the first ready-go of the process (a clean match) and
++ *     write them back at every reset.  The ranges were found by diffing the fighter entry between resets (all plain data,
++ *     no pointers).
++ *   bit 2: one frame after the reset (the queued WAIT status has then been entered, and entering it can leave a
++ *     speed), clear every speed again and put each fighter that is in WAIT exactly back on its spawn, facing the centre.
++ */
++#define RL_DET_DEFAULT 15
++#define RL_RNG_TABLE  0x71052c25b0ull
++#define RL_RNG_STATIC 0x71052381b0ull
++static int g_rl_det = -1;
++static int rl_det(int bit) {
++    if (g_rl_det < 0) {
++        const char *e = getenv("SSBU_RL_DETERMINISTIC_RESET");
++        g_rl_det = e && *e ? (int)strtol(e, NULL, 0) : RL_DET_DEFAULT;
++        printf("debug reset: deterministic reset mask 0x%x (SSBU_RL_DETERMINISTIC_RESET)\n", (unsigned)g_rl_det); fflush(stdout);
++    }
++    return (g_rl_det & bit) != 0;
++}
++static void rl_seed_words(uint32_t seed, uint32_t w[4]) {     /* the game's own initialisation (0x7101342890) */
++    uint32_t x = seed;
++    for (uint32_t k = 0; k < 4; k++) { x = 1812433253u * (x ^ (x >> 30)) + k; w[k] = x; }
++}
++static void rl_det_reseed(uint32_t seed) {
++    uint32_t w[4]; rl_seed_words(seed, w);
++    uint64_t p = sr64(GA(RL_RNG_TABLE)), obj = p ? sr64(p) : 0;
++    uint64_t b = obj ? sr64(obj) : 0, e = obj ? sr64(obj + 8) : 0;
++    int n = 0;
++    if (b && e > b && (e - b) % 20 == 0 && (e - b) / 20 <= 64) {
++        for (uint64_t g = b; g < e; g += 20, n++) {
++            for (int k = 0; k < 4; k++) wr32(g + 4ull * (uint64_t)k, w[k]);
++            wr32(g + 16, 0);
++        }
++        wr32(obj + 24, seed);
++    }
++    for (int k = 0; k < 4; k++) wr32(GA(RL_RNG_STATIC) + 4ull * (uint64_t)k, w[k]);
++    printf("debug reset: deterministic reset: %d table generators + the static one seeded from 0x%08x\n", n, seed); fflush(stdout);
++}
++/* bit 3: the history ranges of a fighter entry (FighterManager impl + 0x20 + 8 * i) */
++static const uint32_t g_rl_hist_rng[][2] = {
++    {0x1d0, 0x1f4}, {0x25c, 0x260}, {0x2a4, 0x2a8}, {0x2b0, 0x2b4}, {0xaf0, 0xb08}, {0xb60, 0xc20}, {0xeec, 0xef4},
++    {0xf34, 0x1030}, {0x1304, 0x1350}, {0x13a0, 0x13b8}, {0x1408, 0x14c8}, {0x1628, 0x1638}, {0x1ad8, 0x1d18},
++};
++#define RL_HIST_N (sizeof g_rl_hist_rng / sizeof g_rl_hist_rng[0])
++static uint32_t g_rl_hist[2][RL_HIST_N][0x250 / 4 * 2];
++static int g_rl_hist_ok;
++static uint64_t rl_entry(int i) { uint64_t impl = rl_impl(); return impl ? sr64(impl + 0x20 + 8ull * (uint64_t)i) : 0; }
++static void rl_hist_snapshot(void) {
++    if (g_rl_hist_ok) return;
++    for (int i = 0; i < 2; i++) {
++        uint64_t e = rl_entry(i);
++        if (!e) return;
++        for (size_t r = 0; r < RL_HIST_N; r++)
++            if (!safe_read(e + g_rl_hist_rng[r][0], g_rl_hist[i][r], g_rl_hist_rng[r][1] - g_rl_hist_rng[r][0])) return;
++    }
++    g_rl_hist_ok = 1;
++    printf("debug reset: fighter history snapshot taken (clean match)\n"); fflush(stdout);
++}
++static void rl_hist_restore(void) {
++    if (!g_rl_hist_ok) return;
++    for (int i = 0; i < 2; i++) {
++        uint64_t e = rl_entry(i);
++        if (!e) continue;
++        for (size_t r = 0; r < RL_HIST_N; r++)
++            for (uint32_t o = g_rl_hist_rng[r][0], k = 0; o < g_rl_hist_rng[r][1]; o += 4, k++) wr32(e + o, g_rl_hist[i][r][k]);
++    }
++}
++static int g_rl_det_post;                                    /* bit 2: frames until rl_det_settle */
++static void rl_det_settle(void) {
++    if (!g_rl_spawn_ok) return;
++    uint64_t vec = (uint64_t)(uintptr_t)g_rl_stack + 0x2000;
++    for (int i = 0; i < 2; i++) {
++        uint64_t acc = rl_acc(i), st = acc ? sr64(acc + 0x40) : 0;
++        uint32_t kind = 0xffffffffu;
++        int wait = st && rl_u32(st + 0x98, &kind) && kind == 0;
++        if (!wait && acc) {                                        /* the rematch left a special/fall/hit: force WAIT */
++            Ctx c; memset(&c, 0, sizeof c);
++            c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
++            c.tpidr = g_rl_tpidr;
++            c.x[0] = acc; c.x[1] = 0; c.x[2] = 1;
++            call_guest(&c, GA(RL_CHG_STATUS));
++        }
++        if (!acc) continue;
++        rl_invoke(RL_CLEAR_SPD, acc, "settle: clear speed");
++        Ctx c; memset(&c, 0, sizeof c);
++        c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
++        c.tpidr = g_rl_tpidr;
++        c.x[0] = acc; c.x[1] = vec;
++        for (int k = 0; k < 3; k++) { uint32_t u; memcpy(&u, &g_rl_spawn[i][k], 4); wr32(vec + 4ull * (uint64_t)k, u); }
++        call_guest(&c, GA(RL_SET_POS));
++        rl_invoke_f(RL_SET_LR, acc, g_rl_spawn[i][0] < 0.0f ? 1.0f : -1.0f, "settle: face the centre");
++    }
++}
+ /* ---- two-player synthetic pads (/dev/shm/ssbu_pads.bin, SSBP v1) ----
+  * Written by the client with a seq counter (odd while writing), read here once
+  * per player-1 poll.  Layout: 24-byte header ("SSBP", version, seq, players,
+@@ -381,7 +488,9 @@ static void rl_pads_refresh(void) {
+     for (int t = 0; t < 8; t++) {
+         uint32_t s1 = m[2];
+         if (s1 & 1) continue;
++        MemoryBarrier();                                /* seqlock: the copy must not move across either read of seq */
+         memcpy(g_rl_pads, (const char *)g_rl_pads_map + RL_PADS_HDR, RL_PADS_REC * 2);
++        MemoryBarrier();
+         uint32_t s2 = m[2];
+         if (s1 == s2) { g_rl_pads_ok = 1; return; }
+     }
+@@ -522,8 +631,9 @@ static int rl_gate_ready(void) {
+     if (g_gate_on < 0) rl_gate_init();
+     return g_gate_on > 0 && g_gate;
+ }
+-static uint32_t rl_gate_seed(void) {
+-    return rl_gate_ready() && (g_gate->flags & 2u) ? g_gate->pad : 0u;
++static uint32_t rl_gate_seed(int *have) {              /* flags bit1 says a seed was given: 0 is a seed like any other */
++    *have = rl_gate_ready() && (g_gate->flags & 2u);
++    return *have ? g_gate->pad : 0u;
+ }
+ static void rl_gate_arm(long long frame) {
+     if (!rl_gate_ready() || !(g_gate->flags & 1u)) return;
+@@ -544,14 +654,25 @@ static void rl_gate_frame(long long frame) {
+     if (!g->enable || f < g->limit) { g->blocked = ~0ull; return; }
+     g->blocked = f;                                    /* parked: the state in memory is frame f's result */
+     MemoryBarrier();
++    /* SSBU_GATE_TIMEOUT_S=<n> (default 0 = wait for ever): a client that died with the gate enabled leaves the game
++     * parked; after n seconds parked on one frame the gate disables itself and the game runs free again. */
++    static double park_limit_ms = -1.0;
++    if (park_limit_ms < 0.0) { const char *e = getenv("SSBU_GATE_TIMEOUT_S"); park_limit_ms = e && *e ? atof(e) * 1000.0 : 0.0; if (park_limit_ms < 0.0) park_limit_ms = 0.0; }
++    ULONGLONG parked_at = park_limit_ms > 0.0 ? GetTickCount64() : 0;
+     for (unsigned spins = 0; g->enable && f >= g->limit; spins++) {
+         if (spins < 4000) YieldProcessor(); else if (spins < 40000) Sleep(0); else Sleep(1);
++        if (parked_at && spins >= 40000 && (double)(GetTickCount64() - parked_at) > park_limit_ms) {
++            g->enable = 0;
++            printf("debug gate: parked on frame %llu for more than %.0f s (SSBU_GATE_TIMEOUT_S): gate disabled, the game runs free\n",
++                   (unsigned long long)f, park_limit_ms / 1000.0); fflush(stdout);
++        }
+     }
+     MemoryBarrier();
+     g->blocked = ~0ull;
+ }
+ static void rl_poll(long long frame) {                      /* once per presented frame, on the game thread */
+     if (!rl_init() || !g_rl_ctl) return;
++    if (g_rl_det_post > 0 && --g_rl_det_post == 0) rl_det_settle();      /* deterministic reset bit 2 */
+     {   /* the spawn positions of this match, read at its first ready-go (the fighters stand there then) */
+         uint64_t impl = rl_impl(); uint8_t go = 0;
+         int on = impl && safe_read(impl + 0xd2, &go, 1) && go;
+@@ -569,10 +690,19 @@ static void rl_poll(long long frame) {                      /* once per presente
+             g_rl_stage = 1;
+             return;
+         }
+-        {   uint32_t gseed = rl_gate_seed();
+-            if (gseed) wr32(GA(0x710530d380ULL), gseed);     /* the match/setup seed, before the records are built */
++        {   int have = 0;
++            uint32_t gseed = rl_gate_seed(&have);
++            if (!rl_det(1)) have = gseed != 0;                /* the old behaviour: seed 0 meant "no seed" */
++            if (have) wr32(GA(0x710530d380ULL), gseed ? gseed : 0x9e3779b9u);   /* the match/setup seed, before the records are built */
+             int ok = rl_invoke(g_rl_addr, g_rl_args[0], g_rl_mode == 1 ? "rematch (direct)" : "battle start");
+-            if (ok) { rl_reset_fighters(); if (gseed) rl_set_seed(gseed); }
++            if (ok) {
++                rl_reset_fighters();
++                if (have) rl_set_seed(gseed);
++                if (have && rl_det(1)) rl_det_reseed(gseed);
++                if (rl_det(8)) rl_hist_restore();
++                if (rl_det(2)) frame_clock_rebase();
++                if (rl_det(4)) g_rl_det_post = 1;
++            }
+             rl_done(ok);
+             if (ok) rl_gate_arm(frame);
+         }
+diff --git a/runtime/nnhid.c b/runtime/nnhid.c
+index 4113957..898d161 100644
+--- a/runtime/nnhid.c
++++ b/runtime/nnhid.c
+@@ -526,8 +526,12 @@ static int devices_live(void) { return g_x_synth || g_pad_test || keyboard_ours(
+ static int x_present(int slot) {
+     if (slot < 0 || slot > 3 || !x_get_state) return 0;
+     ULONGLONG now = GetTickCount64();
++    /* The synthetic pads of a client (SSBU_PAD_FROM_CTL) are read at every call: with the once-per-ms cache an earlier
++     * call in the same millisecond left player 1 on the previous frame's input, by wall-clock chance (not reproducible). */
++    static int live = -1;
++    if (live < 0) live = getenv("SSBU_PAD_FROM_CTL") != NULL;
+     if (g_x[slot].present) {
+-        if (now != g_x[slot].read) {
++        if (now != g_x[slot].read || (live && g_x_synth == 1)) {
+             g_x[slot].read = now;
+             if (x_get_state((DWORD)slot, &g_x[slot].st) != 0) { g_x[slot].present = 0; g_x[slot].checked = now; printf("nn::hid: pad %d disconnected\n", slot + 1); }
+         }
+@@ -564,11 +568,7 @@ static int player_connected(uint32_t id) {
+     if (g_x_synth == 1 && id == 0) return x_present(g_source[id]);      /* synthetic pad run: player 1 exists only as that pad */
+     if (g_x_synth == 2 && id == 1) return x_present(g_source[id]);      /* self-test: player 2 is the test pad, whatever the keyboard player is */
+     if (id == 0 && scripted_run()) return 1;
+-#ifdef SSBU_RB_NET
+     { int r1_net_on(void); if (id == 1 && r1_net_on()) return 1; }      /* R3 online rollback (SSBU_RB_NET): port 2 is the other game's player */
+-#else
+-    (void)id; /* unused when SSBU_RB_NET is off */
+-#endif
+     if ((int)id == g_keyboard_player) return 1;
+     if (sdl_on()) return nnpad_present((int)id);
+     return x_present(g_source[id]);
+@@ -691,9 +691,7 @@ static void fill_pad(uint64_t out, uint32_t id, int kind) {
+     }
+     if (id == 0) record_or_replay(&buttons, &lx, &ly);
+     if (id == 0 && r1_on()) r1_pad(&buttons, &lx, &ly, &rx, &ry);
+-#ifdef SSBU_RB_NET
+     if (id == 1 && r1_on()) { void r1_pad_id(int id, uint64_t *b, int *lx, int *ly, int *rx, int *ry); r1_pad_id(1, &buttons, &lx, &ly, &rx, &ry); }      /* R3: port 2 in an online rollback match */
+-#endif
+     if (lx < -STICK_MAX / 2) buttons |= 1ull << BTN_SL_LEFT;
+     if (lx > STICK_MAX / 2) buttons |= 1ull << BTN_SL_RIGHT;
+     if (ly > STICK_MAX / 2) buttons |= 1ull << BTN_SL_UP;
+diff --git a/runtime/r1_state.c b/runtime/r1_state.c
+index ea81b22..8694ea2 100644
+--- a/runtime/r1_state.c
++++ b/runtime/r1_state.c
+@@ -44,6 +44,10 @@ void r1_wrote(uint64_t a, uint64_t n) { (void)a; (void)n; }
+ void r1_nosim(uint64_t a, uint64_t n) { (void)a; (void)n; }
+ void r1_read_retry_note(void) {}
+ void r1_register_heap(void) { r1_on(); }
++/* nnhid.c asks about port 2 of an online rollback match (R3); that needs the Windows ring (the #else part), so on Linux there is
++ * none: without these two the Linux host link has undefined references. */
++void r1_pad_id(int id, uint64_t *b, int *lx, int *ly, int *rx, int *ry) { (void)id; (void)b; (void)lx; (void)ly; (void)rx; (void)ry; }
++int r1_net_on(void) { return 0; }
+ #else
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -1812,9 +1816,7 @@ static void ra_report(void) {
+     if (rgs_wanted()) rgs_report();
+ }
+ #include "r1_ring.c"                                  /* R2: the snapshot ring (rollback) */
+-#ifdef SSBU_RB_NET
+ #include "rb_rollback.c"                              /* R3: online rollback on the ring (SSBU_RB_NET) */
+-#endif
+ static void ra_init(void) {
+     g_ra = 1;
+     if (getenv("SSBU_RUNAHEAD_PARK_MS")) g_ra_park_ms = atof(getenv("SSBU_RUNAHEAD_PARK_MS"));
+@@ -1915,9 +1917,8 @@ int r1_poll(int ticks) {
+ }
+ /* nnhid.c, player 1's values just before they are written: recorded in the first pass, replaced in the re-run */
+ /* nnhid.c, port 2's values just before they are written (R3 online rollback only) */
+-/* SSBU_RB_NET (online rollback) is off in this build: provide stubs so the linker is happy */
+-__attribute__((used)) void r1_pad_id(int id, uint64_t *b, int *lx, int *ly, int *rx, int *ry) { (void)id; (void)b; (void)lx; (void)ly; (void)rx; (void)ry; }
+-__attribute__((used)) int r1_net_on(void) { return 0; }
++void r1_pad_id(int id, uint64_t *b, int *lx, int *ly, int *rx, int *ry) { if (g_ra > 0 && rgs_wanted() && rbg_on()) rbg_pad(id, b, lx, ly, rx, ry); }
++int r1_net_on(void) { return rbn_on() > 0; }
+ void r1_pad(uint64_t *b, int *lx, int *ly, int *rx, int *ry) {
+     if (g_ra > 0 && rgs_wanted()) { rgs_pad(b, lx, ly, rx, ry); return; }      /* R2 simulation: recorded per pass, given again in its re-run */
+     if (g_ra > 0) {                                       /* run-ahead: the speculative pass gets player 1's last real values */
+diff --git a/tools/lifter/build.py b/tools/lifter/build.py
+index 7abde3e..5b3294b 100644
+--- a/tools/lifter/build.py
++++ b/tools/lifter/build.py
+@@ -37,7 +37,6 @@ CFLAGS = ['-c', '-O1', '-w', '-fno-strict-aliasing', '-I', HERE, '-I', GEN] + PL
+ HOST_SOURCES = ['hostrt.c', 'boot.c', 'nnsdk.c', 'libcxx.c', 'os_threads.c', 'nvn_stub.c', 'nvn_gl.c', 'nvn_vk.c', 'mx_translate.c', 'tex_decode.c', 'nnfs.c', 'clib.c', 'nntime.c', 'nnhid.c', 'nnpad_sdl.c', 'nnpad_gca.c', 'display.c', 'nnpl.c', 'nnfontll.c', 'nnmovie.c', 'nnmisc.c', 'nnaudio.c', 'nnro.c', 'nnmovie_mf.c', 'nniostream.c', 'nncxxrt.c', 'nncxxlib.c', 'nnlibc2.c',
+                 'sdklift_rt.c', 'nnsdk2.c', 'nnmii.c', 'nnapplet.c', 'nnalbum.c', 'nnnet.c', 'nnfsdir.c', 'nnunwind.c', 'nvn_sdk.c', 'nvn_c4.c', 'nvn_c5.c', 'hitch.c', 'gfx_options.c', 'debug_mode.c', 'r1_state.c',
+                 'loose_host.c', 'osk.c', 'nnldn.c', 'net_relay.c', 'rb_net.c']    # the new fighters' file layer (loose_files.c): off unless SSBU_CHARACTERS / SSBU_LOOSE_FILES is set
+-# rb_rollback.c: online rollback (R3), Windows-only; off unless SSBU_RB_NET
+ # nnldn.c / net_relay.c: online play over the game's Local Wireless (plan/phases/N3_local_wireless_online.md), off unless SSBU_ONLINE
+ # (taken only when present: a tree without the online files, e.g. a public one before they are published, still links)
+ HOST_SOURCES[:] = [n for n in HOST_SOURCES if n not in ('nnldn.c', 'net_relay.c', 'rb_net.c') or os.path.exists(os.path.join(HERE, n))]   # rb_net.c: online rollback (R3), off unless SSBU_RB_NET

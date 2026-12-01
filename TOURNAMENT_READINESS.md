@@ -56,8 +56,8 @@ See section 3 and 5.
 | Reset soak | 35 episodes in a row, no hang or desync | PASS | 1.0 s per 60-step episode, all `at_spawn`, `policy.reset` called 35x |
 | Leaks | fds / RSS over the soak | **FIXED** | +1 fd per episode (`SSBUGymEnv.close()` never closed the lockstep `ResetClient`); after the fix 9 -> 9 fds over 5 episodes, both `make_duel` and `make_env`. Python RSS +2 MB, game RSS +12 MB over 35 episodes |
 | Reset seed | `reset(seed=k)` reaches the game's RNG | **FIXED** | `reset(seed)` was ignored in lockstep (the seed given to `enable_lockstep` was always used): every episode of a match ran on one RNG stream, so "each seed on both sides" meant nothing. Test: `tests/test_hardening.py::ResetSeedTest` |
-| Determinism vs CPU | same seed, same first obs / trajectory | **FAIL** | the CPU keeps its own state across rematches (first obs of the same seed differs only in the CPU: status 17 / 478 / 3, stick, `action_frame`). Ego side is identical. Runtime-side issue (see section 2, issue 1) |
-| Determinism, policy vs policy | same seed, same trajectory (3 runs each) | **FAIL** | first state already differs by ~4e-6 in x (-35.999996 vs -35.999992); `dk_bc` vs `starter` diverges from step 4 (scores 17.1/10.1 vs other runs); two scripted pattern policies also differ; replaying after an unrelated episode differs. Magnitude over time not measured: `diag3.py` was queued but the game lock never came free (see section 6) |
+| Determinism vs CPU | same seed, same first obs / trajectory | **FAIL (still, 2026-12-01)** | the CPU keeps its own state across rematches (first obs of the same seed differs only in the CPU: status 17 / 478 / 3, stick, `action_frame`). Ego side is identical. Runtime-side issue (see section 2, issue 1) |
+| Determinism, policy vs policy | same seed, same trajectory (3 runs each) | **PARTIAL (2026-12-01: start bit-identical 8/8; same seats identical for 300 to 500 decisions in one launch, then a 1.2 % hit tick differs; was 0/15)** | first state already differs by ~4e-6 in x (-35.999996 vs -35.999992); `dk_bc` vs `starter` diverges from step 4 (scores 17.1/10.1 vs other runs); two scripted pattern policies also differ; replaying after an unrelated episode differs. Magnitude over time not measured: `diag3.py` was queued but the game lock never came free (see section 6) |
 | Actions, both seats | stick L/R, A, B, X, Y, ZL, ZR, cstick, DPAD_L, MINUS, PLUS | PASS | seat 0 and seat 1: stick +-38..44 units in 12 decisions, jab = `attack`, B = `special_n`, X/Y = `jump`, ZL/ZR = `shield`, cstick = `smash`, DPAD_L = `taunt`; the idle opponent stays `idle`; PLUS leaves the game running (24 frames in 12 steps) |
 | Actions: docs wrong | `L` / `R` | FIXED (docs) | L and R are **grab**, not shield (docs said "ZL or L/R"). Docs corrected |
 | Seats | pad 0 moves only fighter 1, pad 1 only fighter 2 | PASS | `live_duel`: policy-vs-policy through the CLI, both fighters move in all 4 episodes (position range 70-130 units each) |
@@ -220,10 +220,32 @@ real game (see `docs/DOCKER.md`). Known limit: the game's stock counter runs out
 launch, then the reset is refused (the runner restarts the game, `launch.worn_out`).
 
 NOT finished:
-* **Determinism is not fixed.** Resets with the same seed are still not identical. Findings so far
-  (`/tmp/handoff/determinism.md`): the observed vx/vy were wall-clock derivatives (fixed in `memory/gamestate.py`);
-  the first-observation action state differs; a stale move queue and the CPU's AI state survive a reset. Pending
-  runtime experiments (`nnhid.c` 1 ms cache fix + mask 7) are uncommitted in `ssbu-recomp` (patch in `backups/`).
-* The public `runtime/patches/` series does not contain any determinism change yet.
+* **Determinism is improved, not complete** (updated below).
 * `rules_worn` (restart in place) and the soak / `diag3` jobs were not confirmed passing.
 * VPS / tunnel (Caddy) is untested.
+
+### 2026-12-01 (evening): determinism work, measured
+
+Method: `tools/determinism/` (`measure.py` + `analyse.py` on resets with scripted input, `trace_duel.py` + `trace_cmp.py` on
+real dk_bc vs starter games, memory dumps of both fighters), all in the shared game lock.
+* Baseline (old binary): 0 of 15 resets identical, differing from frame 0, 15 distinct state hashes, reset advances of
+  1 to 720 frames.
+* Root causes found and fixed: (1) observed vx/vy were derived from wall-clock time (`memory/gamestate.py`: per game
+  frame in lockstep); (2) the synthetic pad was cached once per millisecond (`nnhid.c`: read per call); (3) only one of the
+  game's random generators was re-seeded (the whole table and the static generator now are, bit 0); (4) a fighter left in
+  the air or falling by the previous game (`rl_det_settle` forces WAIT, `Duel.reset` retries until both humans are in
+  WAIT); (5) each fighter keeps its match history across the rematch (damage totals, counters, the attack record ring):
+  snapshotted at the first ready-go and restored at each reset (bit 3). Mask 7 alone gave 0 of 6; mask 15 gives 5 of 6
+  bit-identical over 240 frames and an identical first observation in 8 of 8 (30 frames).
+* End to end (`ssbu-arena run dk_bc vs starter`, 4 games x 1500 steps, 3 separate launches): the bot on seat 0 plays
+  the same game in every launch for game 1 (same damage to 1e-5); seat 1 games differ between launches.
+  Traces (`/tmp/det_logs/trace`): same-seat games inside one launch are identical for 290 to 490 decisions, then one
+  fighter takes a 1.2 % hit tick that the other game does not; across launches the first difference is at decision 14
+  (a 1e-4 position difference) or 142.
+* NOT solved: the cause of the 1.2 % tick (suspect: per-fighter collision / rehit state in the fighter object, which
+  still differs between resets: `obj+0x490`, `+0x498`, `+0x4a0`, `+0x538`, `+0x588`; transient animation matrices
+  at `+0x478` are probably harmless); launch-to-launch differences; the CPU's AI state (the scanned AI candidate regions
+  never differ, so the AI state is elsewhere).
+* Public series: `runtime/patches/0003` carries the same changes (author rewritten to the noreply address for all three
+  patches). `ssbu-recomp` `rl-private` commit `6bca448` has the same changes without the user's cmd-9 WIP.
+* A binary built from only the public series has not been run (the series is compiled with the build's flags only).

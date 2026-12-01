@@ -176,8 +176,10 @@ The rules are in one place, `ssbu_gym/rules.py`; this section is its prose versi
   and replays the same game (same seed, up to 2 times). A game that still cannot be played is *void*:
   not scored, and the whole result is marked `complete: false` and must not be used for ranking.
 * Playing against the CPU uses level 7 unless the event says otherwise.
-* Results are not yet bit-for-bit repeatable on the live game (the determinism work is in progress), which is one
-  more reason a match is several games.
+* Results are only partly repeatable on the live game. Two bots with the same seed start from the same state and play
+  the same for a few hundred decisions inside one game launch; after that a hit's damage can differ by a tick and the
+  games part ways, and a new launch differs earlier. The CPU opponent is not reproducible. That is one more reason a
+  match is several games.
 
 ## 7. Check it without a game
 

@@ -14,6 +14,8 @@ does not have. They are in `patches/` as a `git am` series made against the upst
 | `SSBU_PAD_FROM_CTL=1` | pads come from shared memory (`/dev/shm/ssbu_pads.bin`, two players), not an OS device |
 | `SSBU_RL_P2SLOT=1` | a human player 2 gets controller slot 1, so pad 1 drives it alone |
 | `SSBU_INPUT_NO_FOCUS=1` | input stays live when the window has no focus |
+| `SSBU_RL_DETERMINISTIC_RESET=<mask>` (default 15) | same seed, same episode: seeds every random generator of the game from the episode seed, restarts the frame clock, forces WAIT and the spawn points one frame after the reset, restores each fighter's match history (the attack record ring behind move staling) |
+| `SSBU_GATE_TIMEOUT_S=<n>` | a gate left on by a dead client frees the game after n seconds (default: never) |
 | frame-locked clock | the game's tick advances 1/60 s per game frame (decisions do not depend on wall time) |
 | `PROCMAP_QUERY` in `VirtualQuery` | `VirtualQuery` was 17 % of the game thread (text-parsing `/proc/self/maps`); the ioctl answered 92 % of calls and gave 10 to 14 % more steps per second in one test on the author's machine |
 

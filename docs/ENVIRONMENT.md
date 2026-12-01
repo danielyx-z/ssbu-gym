@@ -160,6 +160,16 @@ The uinput backend (`backend="uinput"`) is kept but is a dead end for two humans
 the controllers join and both hands work, but no "READY TO FIGHT" banner appears.
 
 **Other known behaviour**
+* **Reproducibility (measured 2026-12-01 on the author's machine).** With `SSBU_RL_DETERMINISTIC_RESET` on (the default
+  in the patched runtime), two human-controlled fighters given the same seed and inputs start bit-identical at every
+  reset (8 of 8 resets, 30 frames; 5 of 6 over 240 frames, the sixth began with a fighter still in the air, which
+  `Duel.reset` now retries). Before it was 0 of 15 from the first frame. The causes fixed: the game's other random
+  generators were not re-seeded, the synthetic pad was cached once per millisecond (input timing depended on the wall
+  clock), the observed vx/vy were wall-clock derivatives, and each fighter's match history (damage totals, the attack
+  record ring behind move staling) survived the rematch. Left: in a real match the same-seat games of one launch stay
+  identical for about 300 to 500 decisions, then a hit's damage can differ by one tick (1.2 %) and the games part
+  ways; a new launch differs earlier (decision 14 to 142). Per-fighter hit/collision state outside the restored
+  ranges is the suspect. The CPU keeps AI state across rematches and is not reproducible at all.
 * The CPU keeps its own state across rematches, so it can start an episode in
   the middle of an action. Our fighter always starts at rest.
 * A fighter that is about to respawn at the moment of a reset is handled by the

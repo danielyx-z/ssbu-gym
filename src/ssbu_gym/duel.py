@@ -357,6 +357,12 @@ class Duel:
                 return False
         return True
 
+    def _humans_waiting(self, snap: Any) -> bool:
+        """Every human-controlled fighter in WAIT (status 0).  A reset that leaves one falling or landing (the previous
+        game ended in the air) starts that game differently: ask for another rematch, which converges."""
+        return all(int(snap.fighters[side].get("action_state", -1)) == 0
+                   for side in (0, 1) if not self._cpu(side))
+
     SETTLE_STEPS = 12
 
     def _at_rest(self, prev: Any, snap: Any) -> bool:
@@ -417,7 +423,7 @@ class Duel:
         for attempt in range(1, self.RESET_ATTEMPTS + 1):
             _, info = self._reset_once(seed, options)
             self._snap = self.env.last_snapshot
-            if self.at_spawn(self._snap):
+            if self.at_spawn(self._snap) and self._humans_waiting(self._snap):
                 break
         info["reset_attempts"] = attempt
         info["reset_at_spawn"] = self.at_spawn(self._snap)

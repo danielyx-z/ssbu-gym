@@ -1,7 +1,7 @@
-From f41b9cf296f8477f0668e5e60b0bdb3cbe81aa25 Mon Sep 17 00:00:00 2001
+From 39cce37a090dcb7ffaec507089a804216b17e9b4 Mon Sep 17 00:00:00 2001
 From: danielyxz <danielyxz@users.noreply.invalid>
 Date: Wed, 25 Nov 2026 00:44:15 -0700
-Subject: [PATCH 2/2] runtime: SSBU_RL_P2SLOT, give a human player 2 its own
+Subject: [PATCH 2/3] runtime: SSBU_RL_P2SLOT, give a human player 2 its own
  controller slot
 
 ---

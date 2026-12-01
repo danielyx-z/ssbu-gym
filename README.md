@@ -64,7 +64,7 @@ Put it in a folder with a `submission.json`, and that folder is a submission.
 | Sandbox | numpy and `ssbu_gym` only; no network, no file writes, no new processes |
 | Faults | a crash, bad action (NaN, wrong shape), hang or too many late decisions **loses the game** (and costs 500 tiebreak points) |
 | Buttons | A B X Y L R ZL ZR PLUS MINUS DPAD_L DPAD_R. **L/R are grab, ZL/ZR shield**, PLUS is ignored |
-| Not exact | live results are not bit-for-bit repeatable yet (the CPU keeps state between games; the determinism work is not finished); match results over several games are what count |
+| Not exact | live results are only partly repeatable: the same seed gives the same start and, between two bots in one game launch, the same play for a few hundred decisions, then hits can differ; the CPU keeps AI state between games and is not reproducible. Match results over several games are what count |
 
 Stocks are counted by the arena from deaths (the game's own `stock` field is not a count); a bot reads
 `state["self"]["stocks_left"]`, `state["opponent"]["stocks_left"]` and `state["time_left"]`. The rules live in one
