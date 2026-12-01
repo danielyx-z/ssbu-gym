@@ -101,9 +101,12 @@ contestant --HTTPS--> VPS: Caddy :443 --> VPS 127.0.0.1:18080 ==SSH tunnel (open
 5. Check from outside: `curl https://bots.example.org/healthz`, then give each contestant one token:
    `ssbu-arena submit mybot --server https://bots.example.org --token-file token --wait`.
 
-A new token needs a restart of the runner (`docker compose ... restart runner`). Behind the proxy every request comes from
-one address, so keep the token file (per-client limits are then per token). Caddy has no rate limiting built in; add a
-plugin or the VPS firewall if you expect abuse.
+A new token needs a restart of the runner (`docker compose ... restart runner`). Behind the proxy the runner sees
+Caddy's address, so it must be told to believe the `X-Forwarded-For` header Caddy sets (`--trusted-proxy NET`, repeatable,
+or `SSBU_RUNNER_TRUSTED_PROXIES`; `docker-compose.yml` sets it for the Docker bridge and loopback). Without it, ten bad
+tokens from one person lock every contestant out for a minute (the failed-token limit is per address). Only list networks
+that really are your proxy: a client's own header is believed from them. The limit on valid tokens is per token either way.
+Caddy has no rate limiting built in; add a plugin or the VPS firewall if you expect abuse.
 
 ## Without Docker: systemd (not tested)
 
@@ -130,6 +133,9 @@ WantedBy=multi-user.target
 * `docker/Caddyfile.example`: `caddy validate` and `caddy fmt` clean (Caddy 2.11.9). Its proxy block, served as plain HTTP
   on loopback in front of the real container: `/healthz`, a video download (identical bytes), a Range request, and an
   upload over the size limit being refused.
+* Caddy in front of the real runner container (2026-12-01, both on this machine, plain HTTP): `/healthz` 200, no token
+  401, a 60 MB body 413 (Caddy's `request_body`), 12 bad tokens give nine 401 then 429, a valid token still works, and a
+  client-supplied `X-Forwarded-For` does not reset the limit. `tests/test_runner.py` covers the proxy logic.
 * The tunnel unit: `systemd-analyze verify` printed nothing about it. **Never connected.**
 * **Not verified:** the real game under a bare-metal (non-Docker) runner, `libx264` fallback with the real game, the
   start-up timeout against a really hung game, HTTPS/certificates, the SSH tunnel and its key restrictions, any VPS,

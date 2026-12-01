@@ -83,11 +83,15 @@ class RunnerHTTPServer(ThreadingHTTPServer):
     request_queue_size = 32
 
     def __init__(self, address, service: Service, tokens: list, *, body_deadline: float = 180.0,
-                 socket_timeout: float = 20.0, max_connections: int = 64):
+                 socket_timeout: float = 20.0, max_connections: int = 64, trusted_proxies: list | None = None):
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
         self.service, self.tokens = service, list(tokens)
         self.body_deadline, self.socket_timeout = float(body_deadline), float(socket_timeout)
+        #: networks whose connections are a reverse proxy (Caddy): for those the real client address is the last
+        #: entry of X-Forwarded-For (the proxy appends the address it saw).  Without this every contestant behind
+        #: the proxy shares one address, and ten bad tokens from one of them would lock everybody out.
+        self.trusted_proxies = [ipaddress.ip_network(n, strict=False) for n in (trusted_proxies or [])]
         self._slots = threading.BoundedSemaphore(max_connections)
         super().__init__(address, Handler)
 
@@ -120,8 +124,21 @@ class Handler(BaseHTTPRequestHandler):
         self.timeout = self.server.socket_timeout          # a client that stalls is dropped
         super().setup()
 
+    def peer(self) -> str:
+        """The caller's address: the socket peer, or behind a trusted proxy the last X-Forwarded-For entry."""
+        addr = self.client_address[0]
+        if self.server.trusted_proxies:
+            try:
+                ip = ipaddress.ip_address(addr.split("%")[0])
+                if any(ip in net for net in self.server.trusted_proxies):
+                    last = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip()
+                    return str(ipaddress.ip_address(last))
+            except ValueError:
+                pass                                       # not an address: keep the socket peer
+        return addr
+
     def log_message(self, fmt, *args):
-        log.info("%s %s", self.client_address[0], fmt % args)
+        log.info("%s %s", self.peer(), fmt % args)
 
     # -- responses -------------------------------------------------------------------------------
     def _send(self, code: int, body: bytes, ctype: str = "application/json", headers: dict | None = None) -> None:
@@ -171,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         """The caller's identity (token hash or address), or None after answering 401/429."""
         tokens = self.server.tokens
         if not tokens:
-            return "ip:" + self.client_address[0]
+            return "ip:" + self.peer()
         auth = self.headers.get("Authorization", "")
         given = auth[7:].strip().encode() if auth[:7].lower() == "bearer " else b""
         match = None
@@ -180,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                 match = t
         if match is not None:
             return "t:" + hashlib.sha256(match.encode()).hexdigest()[:16]
-        if self.server.service.auth_failed(self.client_address[0]):
+        if self.server.service.auth_failed(self.peer()):
             self._error(429, "too many failed attempts", {"Retry-After": "60"}, close=True)
         else:
             self._error(401, "a valid bearer token is needed", {"WWW-Authenticate": "Bearer"}, close=True)
@@ -309,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
         except Rejected as exc:
             self._error(exc.code, exc.message, {"Retry-After": "30"} if exc.code == 429 else None, close=True)
         except TimeoutError:
-            log.info("%s: upload too slow", self.client_address[0])
+            log.info("%s: upload too slow", self.peer())
             self._error(408, "the upload was too slow", close=True)
         except ConnectionError:
             self.close_connection = True                   # truncated body: nobody is listening

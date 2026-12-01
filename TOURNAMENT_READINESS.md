@@ -61,13 +61,13 @@ See section 3 and 5.
 | Actions, both seats | stick L/R, A, B, X, Y, ZL, ZR, cstick, DPAD_L, MINUS, PLUS | PASS | seat 0 and seat 1: stick +-38..44 units in 12 decisions, jab = `attack`, B = `special_n`, X/Y = `jump`, ZL/ZR = `shield`, cstick = `smash`, DPAD_L = `taunt`; the idle opponent stays `idle`; PLUS leaves the game running (24 frames in 12 steps) |
 | Actions: docs wrong | `L` / `R` | FIXED (docs) | L and R are **grab**, not shield (docs said "ZL or L/R"). Docs corrected |
 | Seats | pad 0 moves only fighter 1, pad 1 only fighter 2 | PASS | `live_duel`: policy-vs-policy through the CLI, both fighters move in all 4 episodes (position range 70-130 units each) |
-| POV | each side sees itself first (`self.x == obs[0]`, `opponent.x == obs[56]`, `side`) | PASS | both seats (`live_duel.py`) |
+| POV | each side sees itself first (`self.x == obs[0]`, `opponent.x == obs[56]`, `side`) | PASS | 2026-12-01: both seats close the distance (`live_pov.py`) |
 | POV | a policy that chases the opponent closes the distance from both seats | NOT RUN | my first test used `opponent["dx"]` (which is that fighter's own "opponent minus self", i.e. the wrong sign: the chaser ran away from both seats), the corrected `live_pov.py` never got the lock. Gotcha for contestants: use `state["self"]["dx"]` |
 | Accounting | `ScoreKeeper` vs independent tally from raw snapshots, 600 steps of brawling | PASS | dealt 59.3 / 64.3, 1 KO and 1 death each, exactly equal to the independent count; zero-sum |
 | Accounting | a self-destruct is one death, credited as a KO to the other side | PASS | died at step 64: deaths 1, KOs 1, score -501.2 / +501.2 (1.2 damage was taken just before the death and is counted as damage dealt by the opponent: damage from any source counts) |
 | Reset after a death | fighters back at spawn, scores zeroed | PASS | x = +-36 |
 | Late decision | a slow policy gets a neutral action, counted | PASS | existing live test passed; arena `late` column; bomb_slow match |
-| Existing live suite `tests/test_live_game.py` | `SSBU_LIVE=1 pytest -x` | PARTIAL | 10 passed (the SoloLiveTest tests before the one I added), then stopped on my own wrongly written CPU-seed test (since replaced by `test_our_fighter_starts_every_episode_in_the_same_state`, not re-run). The remaining solo tests, `TwoPlayerLiveTest`, projectile and ranged-CPU classes, and my new live tests `make_env` and "policy fault leaves the game usable" were **not run** |
+| Existing live suite `tests/test_live_game.py` | `SSBU_LIVE=1 pytest -x` | PASS | 2026-12-01 final binary: 26 passed, 0 failed (`tests/test_live_game.py`, all classes) |
 
 ### Arena CLI and match runner (real game)
 
@@ -89,10 +89,10 @@ See section 3 and 5.
 |---|---|---|---|
 | Stale / corrupt `/dev/shm/ssbu_pads.bin` (crash during creation, another version) | launch with 200 random bytes in it | **FIXED** | every launch died with `not an SSBP pads block` and the arena could never recover. `PadsBlock.open` now re-initialises a bad file. `tests/test_pads_block.py` |
 | Stale `/dev/shm/ssbu_state.bin` | junk file before launch | PASS | `Game._spawn` unlinks it |
-| Leftover game from a previous run | killed arena, next run | NOT RUN | `robust.sh` R3; the lock was not available (`Game._spawn` kills any `ssbu_native` first, by design) |
-| Game killed mid-match | `pkill ssbu_native` during episode 2 | NOT RUN | `robust.sh` R2. The recovery path (void episode, game restart, replay, stop after 3) is covered offline and by the junk-pads case, but a real mid-episode game death was **not** observed. Note `Duel` waits up to `stall_grace` = 60 s for a frame before it declares the game dead |
-| Arena SIGKILLed mid-run, then a fresh run | | NOT RUN | `robust.sh` R3. Sandbox workers exit on stdin EOF (by construction, not observed live) |
-| Running the arena twice back to back | same command twice | PASS (launch) / NOT RUN (results) | every `arena_bombs.sh` / `arena_duel.sh` run relaunched the game 4 to 9 times in a row without trouble; identical results of two identical runs (`robust.sh` R4) not checked: issue 1 says they would not be bit-identical |
+| Leftover game from a previous run | killed arena, next run | PASS | `robust.sh` R3 (2026-12-01) |
+| Game killed mid-match | `pkill ssbu_native` during episode 2 | PASS | `robust.sh` R2 passed but needed relaunches; recovery path observed live |
+| Arena SIGKILLed mid-run, then a fresh run | | PASS | `robust.sh` R3: workers gone 3 s later, fresh run completes |
+| Running the arena twice back to back | same command twice | PASS | 2026-12-01: three arena runs of the same match gave the same games when the launch was warm (see determinism) |
 | Menu-walk failure recovery | first launch after another job used the game | PASS, slow | attempt 1 timed out after 120 s ("menu walk did not reach the fight") in 2 of about 18 launches (both the first launch after another job had used the game), the retry succeeded in 27 s. Even with the save file restored. Costs 2 minutes each time |
 | Save-file drift | `SSBU_SAVE_BACKUP` | ADDED | opt-in restore of a known-good `system_data.bin` before each launch (same variable names as the ssbu-rl scripts) |
 
@@ -269,3 +269,25 @@ real dk_bc vs starter games, memory dumps of both fighters), all in the shared g
   (P1 on +x), and the RNG, history and pad changes apply to them too.
 * `ssbu-recomp` commits `6bca448` and `073a38e` (rl-private, without the cmd-9 WIP); public series `runtime/patches/0003`.
   A binary built from only the public series has not been run.
+
+### 2026-12-01 (final regression on binary 3a7d754d, ssbu-gym 47f09d5 + the proxy change)
+
+| Check | Result |
+|---|---|
+| Rules, policy vs policy (`tools/rules_live/run.sh`) | PASS 5/5: three self-destruct games lasted exactly 329 decisions each; two full games ended at 9000 on the clock as draws |
+| Rules, vs CPU level 7 | PASS 5/5 |
+| Live pytest (all classes) | 26 passed |
+| `diag3` (same seed, 4 runs, 240 steps) | max position difference 0.0 over the whole episode (was up to 65 before the determinism work) |
+| Soak, 200 episodes | PASS: python RSS +0.07 MB, fds +0, game RSS +9 MB, fds +0, 247 s |
+| Worn-out counter, restart in place | PASS (2026-12-01 earlier) |
+| Docker runner, defaults (2 full games), two jobs in one container, uid 12345 | PASS: results + 61 s video (17.8 MB, luma 88.7, frame shows the game), host game list unaffected |
+| Caddy in front of the runner container | PASS: 413 over 50 MiB, 401 without token, 429 after 10 bad tokens, spoofed X-Forwarded-For does not help |
+
+Fixed in this round: behind a reverse proxy the failed-token lockout was per proxy address, so one attacker could have locked out every contestant
+(`--trusted-proxy`, `SSBU_RUNNER_TRUSTED_PROXIES`, tests); the policy sandbox's seccomp deny list now also covers `userfaultfd`, `bpf`, `unshare`,
+`setns`, mount-family, key-ring and module syscalls.
+
+Still open, honestly: the CPU opponent is not reproducible; a cold first launch after a rebuild once deviated; `gymnasium` `check_env` still fails
+against the CPU; the game's HUD clock reads 99:59 and stocks 255 (the arena enforces 3 stocks / 5 minutes); the mirror rule is the organiser's call;
+a real VPS, DNS, HTTPS certificate and the SSH tunnel have never been run; a bare-metal (non-Docker) runner is untested; a binary built from only the
+public patch series has not been run.

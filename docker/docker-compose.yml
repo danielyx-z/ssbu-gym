@@ -56,6 +56,9 @@ services:
       SDL_AUDIODRIVER: dummy                    # no sound device in the container; the game does not need audio
       SSBU_RECOMP_DIR: ${RECOMP}                # same path as on the host: build-linux/state.json holds absolute paths
       SSBU_RUNNER_TOKEN_FILE: /run/tokens.txt
+      # the port is published on 127.0.0.1 only; what reaches it is Caddy (via the tunnel), which appends the real client
+      # address to X-Forwarded-For.  The Docker bridge gateway is the peer the runner sees.
+      SSBU_RUNNER_TRUSTED_PROXIES: 172.16.0.0/12,127.0.0.0/8
       SSBU_SAVE_BACKUP: /seed/system_data.bin   # restored before every launch; the menu walk needs the saved rulesets
       # The game presents into Xvfb in software, so the frame rate falls with the window size (measured on an RTX 3070:
       # 640x360 ~86 fps in a fight, 960x540 ~61, 1280x720 ~43).  The menus run at ~150 fps at 640x360, and the menu

@@ -26,6 +26,9 @@ def add_parsers(sub) -> None:
     s.add_argument("--token-file", default=env("SSBU_RUNNER_TOKEN_FILE"),
                    help="bearer tokens, one per line (needed for a public address; env SSBU_RUNNER_TOKEN_FILE)")
     s.add_argument("--allow-public", action="store_true", help="listen on a non-loopback address (needs --token-file)")
+    s.add_argument("--trusted-proxy", action="append", default=[],
+                   help="network of a reverse proxy whose X-Forwarded-For is believed (repeatable; env "
+                        "SSBU_RUNNER_TRUSTED_PROXIES, comma separated); without it per-address limits see the proxy")
     s.add_argument("--opponent", default=d.opponent, help="cpu:<1-9>[:character]")
     s.add_argument("--episodes", type=int, default=d.episodes, help="games per match (3 stocks, 5 minutes each)")
     s.add_argument("--steps", type=int, default=d.steps, help="decisions on a game's clock (9000 = 5 minutes)")
@@ -90,7 +93,8 @@ def serve(args) -> int:
                             max_spool_bytes=int(args.max_spool_gb * (1 << 30)))
         launch.find_recomp()
         service = runner.Service(cfg)
-        httpd = server.make_server(service, args.host, args.port, tokens, allow_public=args.allow_public)
+        httpd = server.make_server(service, args.host, args.port, tokens, allow_public=args.allow_public,
+                                   trusted_proxies=args.trusted_proxy + [x for x in os.environ.get("SSBU_RUNNER_TRUSTED_PROXIES", "").split(",") if x.strip()])
     except (runner.RunnerError, launch.LaunchError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_BAD_SETUP

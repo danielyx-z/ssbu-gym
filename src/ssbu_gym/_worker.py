@@ -94,6 +94,13 @@ _DENY_X86_64 = {
     "execve": 59, "execveat": 322, "io_uring_setup": 425, "io_uring_enter": 426,
     "io_uring_register": 427, "mount": 165, "kexec_load": 246, "perf_event_open": 298,
     "pidfd_open": 434, "pidfd_getfd": 438,
+    # kernel-attack-surface and namespace/mount tricks a policy never needs
+    "userfaultfd": 323, "bpf": 321, "keyctl": 250, "add_key": 248, "request_key": 249, "setns": 308,
+    "unshare": 272, "umount2": 166, "pivot_root": 155, "chroot": 161, "init_module": 175, "finit_module": 313,
+    "delete_module": 176, "reboot": 169, "swapon": 167, "swapoff": 168, "modify_ldt": 154,
+    "open_by_handle_at": 304, "name_to_handle_at": 303, "move_mount": 429, "open_tree": 428, "fsopen": 430,
+    "fsconfig": 431, "fsmount": 432, "fspick": 433, "process_madvise": 440, "memfd_secret": 447,
+    "mount_setattr": 442, "acct": 163, "settimeofday": 164, "clock_settime": 227,
 }
 
 

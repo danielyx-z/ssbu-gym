@@ -820,6 +820,26 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(codes[:10], [401] * 10)
         self.assertEqual(codes[10:], [429, 429])
 
+    def test_behind_a_trusted_proxy_one_attacker_does_not_lock_out_the_others(self):
+        self.up(tokens=[TOKEN_A], server_kw={"trusted_proxies": ["127.0.0.0/8"]})
+        bad = [self.req("GET", "/jobs/" + "a" * 22, token="x" * 20,
+                        headers={"X-Forwarded-For": "203.0.113.9"})[0] for _ in range(12)]
+        self.assertEqual(bad[10:], [429, 429])                       # the attacker is locked out ...
+        other = self.req("GET", "/jobs/" + "a" * 22, token="y" * 20, headers={"X-Forwarded-For": "198.51.100.4"})[0]
+        self.assertEqual(other, 401)                                 # ... another address is not
+        good = self.req("GET", "/jobs/" + "a" * 22, token=TOKEN_A, headers={"X-Forwarded-For": "203.0.113.9"})[0]
+        self.assertEqual(good, 404)                                  # and a valid token still works from the locked address?
+        # a client's own X-Forwarded-For is only believed from a trusted peer; the proxy appends the real address
+        spoof = self.req("GET", "/jobs/" + "a" * 22, token="z" * 20,
+                         headers={"X-Forwarded-For": "1.2.3.4, 198.51.100.4"})[0]
+        self.assertEqual(spoof, 401)
+
+    def test_x_forwarded_for_is_ignored_without_a_trusted_proxy(self):
+        self.up(tokens=[TOKEN_A])
+        codes = [self.req("GET", "/jobs/" + "a" * 22, token="x" * 20,
+                          headers={"X-Forwarded-For": f"10.0.0.{i}"})[0] for i in range(12)]
+        self.assertEqual(codes[10:], [429, 429])                    # spoofing the header does not dodge the limit
+
     # -- limits over http
     def test_rate_limit_duplicate_and_queue_cap_over_http(self):
         self.up()
