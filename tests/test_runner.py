@@ -128,6 +128,10 @@ class FakeRecorder:
             return False
         return True
 
+    def retime(self, factor):
+        self.rig.retimed = factor
+        return False                                    # the fake game takes no time: keep the length as it is
+
     def stop(self):
         if self.rig.rec_stop_raises:
             raise RuntimeError("recorder exploded")
@@ -359,6 +363,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(res["hosted"], {"job": job.id, "sha256": job.sha256, "time_capped": False, "video": True,
                                          "video_reason": "", "video_seconds": 60.0,
                                          "video_truncated": True, "max_match_seconds": 300.0})
+        self.assertGreater(r.retimed, 0)
         self.assertTrue(res["complete"])
         self.assertEqual(res["summary"]["faults"], {"a": 0, "b": 0})
         self.assertFalse(res["rankable"])

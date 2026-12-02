@@ -224,6 +224,21 @@ class Recorder:
             except OSError:
                 pass
 
+    def retime(self, factor: float) -> bool:
+        """Stretch the finished video by ``factor`` (game seconds / wall seconds) without re-encoding: the game does not
+        run at real time while the screen is grabbed in wall-clock time.  On failure the original file is kept."""
+        out = self.path + ".retime"
+        try:
+            subprocess.run([self.ffmpeg, "-v", "error", "-y", "-itsscale", f"{factor:.6f}", "-i", self.path,
+                            "-c", "copy", "-movflags", "+faststart", "-f", "mp4", out],
+                           check=True, capture_output=True, timeout=120)
+            os.replace(out, self.path)
+            return True
+        except (OSError, subprocess.SubprocessError):
+            if os.path.exists(out):
+                os.unlink(out)
+            return False
+
     def _discard(self, part: str, why: str) -> RecordResult:
         self.reason = why
         try:

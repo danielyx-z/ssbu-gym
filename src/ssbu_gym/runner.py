@@ -9,11 +9,8 @@ A match is ``episodes`` games of the tournament rules (3 stocks, 3 minutes; ``ss
 at ``max_match_seconds`` of wall clock (game start-up is not part of it but has its own timeout, and the whole job
 has a hard cap).  A capped match is ``time_capped``: dev feedback, never rankable.
 
-Sizing: a full 3-minute game is 5400 decisions.  Measured on the real game at speed 4 with idle policies
-(2026-12-01, 5 games on a loaded host): 104 to 143 s of wall clock per full game plus a few seconds per reset; a
-slow policy (near the 250 ms budget on some decisions) takes longer.  The default is 2 games and a 300 s cap: on a
-loaded host two full-length games leave almost no margin (raise ``--max-match-seconds`` there); a game that ends on
-stocks is much shorter (40 to 60 s for the sample bot against CPU 7).  The job cap is start-up (150 s) + the match cap + 150 s for the reset retries and wrap-up.
+Sizing: a full 3-minute game is 5400 decisions, about 2 to 3 minutes of wall clock plus start-up; the default is one
+game.  The job cap is start-up (150 s) + the match cap + 150 s for the reset retries and wrap-up.
 
 The game, the policy, the recorder and the validator are injected (``Backends``), so all of this is
 tested with fakes and a fake clock.
@@ -616,12 +613,13 @@ class Service:
         recorder = be.make_recorder(self.path(job.id, "video.mp4")) if cfg.record_video else None
         video = record.RecordResult(False, "video recording is switched off")
         recording = False
-        t0 = self.clock()
+        t0 = rec_t0 = self.clock()
         try:
             start_game()
             if recorder is not None:                       # from the first episode, not the menu walk
                 ctx.track(recorder.abort)
                 recording = _recorder_call(recorder.start, False)
+                rec_t0 = self.clock()
                 if not recording:
                     video = record.RecordResult(False, getattr(recorder, "reason", "") or "the recorder failed")
             deadline = self.clock() + cfg.max_match_seconds
@@ -633,6 +631,10 @@ class Service:
             stop_game()
             policy.close()
         scored = [e for e in res.episodes if not e.void]
+        if video.ok and scored:                            # stretch the video to real time
+            factor = sum(e.steps for e in scored) / rules.DECISIONS_PER_SECOND / max(self.clock() - rec_t0, 1e-6)
+            if _recorder_call(lambda: recorder.retime(factor), False):
+                video.seconds = round(video.seconds * factor, 1)
         if not scored:
             self._log(job, "no episode could be played: " + "; ".join(infra_errors[-3:]))
             return {"status": "failed", "message": INFRA + " (the game could not play an episode)"}

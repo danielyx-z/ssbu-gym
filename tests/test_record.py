@@ -202,3 +202,15 @@ class RecorderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetimeTest(unittest.TestCase):
+    def test_a_failed_retime_keeps_the_original_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "video.mp4")
+            with open(path, "wb") as f:
+                f.write(b"not really a video")
+            rec = record.Recorder(path, ffmpeg=os.path.join(d, "no-such-ffmpeg"))
+            self.assertFalse(rec.retime(1.7))
+            self.assertEqual(open(path, "rb").read(), b"not really a video")
+            self.assertEqual(os.listdir(d), ["video.mp4"])
