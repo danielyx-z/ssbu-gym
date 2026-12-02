@@ -50,6 +50,8 @@ def add_parsers(sub) -> None:
     u.add_argument("--server", default=os.environ.get("SSBU_RUNNER_URL"), help="http://host:port (or SSBU_RUNNER_URL)")
     u.add_argument("--token", help="bearer token (visible in ps: prefer --token-file or SSBU_RUNNER_TOKEN)")
     u.add_argument("--token-file")
+    u.add_argument("--opponent", help="the CPU to play against: cpu:<level 1-9>[:<character>], e.g. cpu:5:mario "
+                                      "(default: the server's)")
     u.add_argument("--wait", action="store_true", help="wait for the match, download result.json and video.mp4")
     u.add_argument("--out", help="folder for the downloads (default ssbu-job-<id>)")
     u.add_argument("--timeout", type=float, default=1800.0, help="give up waiting after this many seconds")
@@ -74,7 +76,7 @@ def submit(args) -> int:
         print("error: give --server http://host:port (or set SSBU_RUNNER_URL)", file=sys.stderr)
         return EXIT_BAD_SETUP
     return runner_client.submit(args.submission, args.server, token, wait_for=args.wait, out=args.out,
-                                timeout=args.timeout)
+                                timeout=args.timeout, opponent=args.opponent)
 
 
 def serve(args) -> int:

@@ -41,6 +41,11 @@ GAME_STEPS = MATCH_MINUTES * 60 * DECISIONS_PER_SECOND
 #: Game frames in a full game (18000).
 GAME_FRAMES = GAME_STEPS * FRAME_SKIP
 
+#: Internal names of the fighters the game was checked with (the hosted runner lets a contestant choose any of
+#: them for the CPU opponent; ``launch.solo_match`` takes the same names).
+CHARACTERS = ("donkey", "mario", "link", "samus", "pikachu", "robot", "cloud", "ganon", "roy", "fox", "sheik",
+              "rockman", "snake", "peach", "diddy", "toonlink", "murabito", "falco")
+
 #: Tiebreak score: points per stock taken / lost.
 DEATH_WEIGHT = 500.0
 #: Tiebreak points a faulting policy loses in the game it faulted in (one stock).

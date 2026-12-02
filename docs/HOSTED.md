@@ -14,7 +14,24 @@ ssbu-arena submit mybot --wait --out results/                    # a folder is c
 `submit` runs `ssbu-arena check` locally first, so a broken bot never leaves your machine. With `--wait` it polls
 (backing off, 30 min client timeout by default), then downloads `result.json` and `video.mp4` and prints per-episode
 scores, faults, late decisions and whether the match was time-capped. Exit codes: 0 complete, 1 bad bot, 2 setup/network
-error, 3 incomplete or time-capped. Sending the same zip twice returns the same job.
+error, 3 incomplete or time-capped. Sending the same zip twice (with the same opponent) returns the same job.
+
+**Choosing the opponent.** The hosted runner only plays the game's own CPU (no other bots; for that run `ssbu-arena run
+mybot --opponent other.zip` on your own machine). Pick its level and fighter per submission:
+
+```bash
+ssbu-arena submit mybot --wait --opponent cpu:9            # level 9 Donkey Kong
+ssbu-arena submit mybot --wait --opponent cpu:5:mario      # level 5 Mario (any of rules.CHARACTERS)
+```
+
+`cpu:<level 1-9>[:<fighter>]`; the fighters are the 18 in `ssbu_gym.rules.CHARACTERS`. A bad level or name is refused with a 400
+before the upload is read. Your own fighter is `character` in your `submission.json`. Without `--opponent` the server's default
+(`ssbu-arena serve --opponent`, `cpu:7`) is used. The CPU opponent is not reproducible between games (it keeps AI state across
+rematches), so a hosted result is a sample, not a ranking.
+
+**Load.** The defaults are 2 full games of 3 stocks / 5 minutes each (about 100 to 120 s each at speed 4 plus start-up), one match
+at a time, 20 queued. That is fine for an occasional burst; a long queue just waits. Raise `--max-queue` and `--keep` only if you
+have the disk (5 GB spool by default).
 
 ## Host
 

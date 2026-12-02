@@ -25,7 +25,7 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from ssbu_gym.runner import Rejected, RunnerError, Service
+from ssbu_gym.runner import Rejected, RunnerError, Service, parse_opponent
 
 log = logging.getLogger("ssbu_gym.server")
 
@@ -315,13 +315,19 @@ class Handler(BaseHTTPRequestHandler):
         svc = self.server.service
         hint = (self.headers.get("X-Content-SHA256") or "").strip().lower()
         hint = hint if re.fullmatch(r"[0-9a-f]{64}", hint) else None
+        opponent = (self.headers.get("X-Opponent") or "").strip()
+        if opponent:                                       # the CPU to play against: cpu:<level>[:<character>]
+            try:
+                parse_opponent(opponent)
+            except RunnerError as exc:
+                return self._error(400, str(exc), close=True)
         tmp = os.path.join(svc.incoming, secrets.token_hex(16))
         try:
-            with svc.uploading(client, hint) as dup:
+            with svc.uploading(client, hint, opponent) as dup:
                 if dup is not None:                        # same bytes already known: nothing to read
                     return self._accepted(dup, False, close=True)
                 sha = self._receive(tmp, length)
-                job, created = svc.submit(client, tmp, sha, length)
+                job, created = svc.submit(client, tmp, sha, length, opponent)
                 return self._accepted(job, created)
         except Rejected as exc:
             self._error(exc.code, exc.message, {"Retry-After": "30"} if exc.code == 429 else None, close=True)

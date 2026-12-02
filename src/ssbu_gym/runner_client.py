@@ -90,13 +90,13 @@ def _json(status: int, headers, body: bytes, ok=(200, 202)) -> dict:
         raise ClientError("the server sent something that is not JSON: is this a runner?") from None
 
 
-def upload(base: str, zip_path: str, token: str | None) -> dict:
+def upload(base: str, zip_path: str, token: str | None, opponent: str | None = None) -> dict:
     sha = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
     with open(zip_path, "rb") as f:
         status, headers, body = request(
             base, "POST", "/submit", token, body=f, timeout=120.0,
             headers={"Content-Type": "application/zip", "Content-Length": str(os.path.getsize(zip_path)),
-                     "X-Content-SHA256": sha})
+                     "X-Content-SHA256": sha, **({"X-Opponent": opponent} if opponent else {})})
     return _json(status, headers, body)
 
 
@@ -173,7 +173,8 @@ def summarize(result: dict, video: str | None, say: Callable[[str], None] = prin
 
 
 def submit(target: str, server: str, token: str | None, *, wait_for: bool = False, out: str | None = None,
-           timeout: float = 1800.0, say: Callable[[str], None] = print) -> int:
+           timeout: float = 1800.0, opponent: str | None = None,
+           say: Callable[[str], None] = print) -> int:
     """The whole ``ssbu-arena submit`` command; returns the process exit code."""
     tmp = None
     try:
@@ -188,7 +189,7 @@ def submit(target: str, server: str, token: str | None, *, wait_for: bool = Fals
             zip_path = target
         else:
             raise ClientError(f"{target}: no such folder or zip")
-        info = upload(server, zip_path, token)
+        info = upload(server, zip_path, token, opponent)
         job = info["job"]
         say(f"job {job}: {info['status']}" + (" (this exact zip was already submitted)" if info["duplicate"] else ""))
         if not wait_for:

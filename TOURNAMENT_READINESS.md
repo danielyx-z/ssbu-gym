@@ -291,3 +291,20 @@ Still open, honestly: the CPU opponent is not reproducible; a cold first launch 
 against the CPU; the game's HUD clock reads 99:59 and stocks 255 (the arena enforces 3 stocks / 5 minutes); the mirror rule is the organiser's call;
 a real VPS, DNS, HTTPS certificate and the SSH tunnel have never been run; a bare-metal (non-Docker) runner is untested; a binary built from only the
 public patch series has not been run.
+
+### 2026-12-01 (night): hosted runner opponent choice, CPU reproducibility
+
+* **Per-job CPU opponent:** `ssbu-arena submit --opponent cpu:<1-9>[:<fighter>]` (header `X-Opponent`), validated against
+  `rules.CHARACTERS` (the 18 checked fighters) before the body is read (400 otherwise); the same zip with another opponent is a
+  different job. Live: a hosted job in the container against `cpu:5:mario` (server default `cpu:7`) ran and the video shows Donkey
+  Kong against Mario. Hosted runs stay CPU-only; bot-vs-bot is `ssbu-arena run` on one's own machine.
+* **CPU reproducibility, measured, not solved:** with the current binary, vs CPU level 7 with the same seed, no two resets are
+  bit-identical (4 fresh launches x 3 resets: first differing frame 0 to 64; the CPU's buttons / action state differ from frame 2 on
+  within one launch, and its position and the animation frame at frame 0 differ across launches). A fresh game per CPU game does not
+  fix it (the first reset after a launch differs too). `SSBU_RL_MODE=2` (the game's end-match path, then rematch) was tried to
+  rebuild the fighters and so the AI: the game never reaches its result mode ("timeout after 121 frames") and the fighters keep
+  the same objects, so it is no reset; reverted. A real fix needs the AI object located in the game's memory (the earlier scans
+  found no differing word in the regions they could identify as AI) and its state restored like the fighter history. Consequence:
+  hosted results are samples, not rankings; `docs/HOSTED.md` says so.
+* The hosted defaults (2 games of 3 stocks / 5 minutes, about 100 to 120 s each, one match at a time, queue 20) are kept: fine for a
+  burst, idle otherwise.

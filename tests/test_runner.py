@@ -834,6 +834,25 @@ class HttpTest(unittest.TestCase):
                          headers={"X-Forwarded-For": "1.2.3.4, 198.51.100.4"})[0]
         self.assertEqual(spoof, 401)
 
+    def test_the_contestant_picks_the_cpu_opponent(self):
+        self.up()
+        z = policy_zip("x=1", version="1")
+        hdr = {"Content-Type": "application/zip"}
+        for bad in ("cpu:0", "cpu:10:mario", "cpu:5:notafighter", "bot:5", "cpu:5:Mario", "cpu:5:mario; rm"):
+            status, _, body = self.req("POST", "/submit", z, {**hdr, "X-Opponent": bad})
+            self.assertEqual(status, 400, bad)
+        status, _, body = self.req("POST", "/submit", z, {**hdr, "X-Opponent": "cpu:5:mario"})
+        self.assertEqual(status, 202)
+        job = json.loads(body)["id"]
+        self.assertEqual(self.svc._jobs[job].opponent, "cpu:5:mario")
+        # the same bytes with the same opponent are the same job (the hash hint avoids a second upload) ...
+        import hashlib
+        h = {**hdr, "X-Content-SHA256": hashlib.sha256(z).hexdigest(), "X-Opponent": "cpu:5:mario"}
+        again = json.loads(self.req("POST", "/submit", z, h)[2])["id"]
+        self.assertEqual(again, job)
+        # ... with another opponent they are not: the one-active-job rule answers instead of the old job
+        self.assertEqual(self.req("POST", "/submit", z, {**h, "X-Opponent": "cpu:9"})[0], 429)
+
     def test_x_forwarded_for_is_ignored_without_a_trusted_proxy(self):
         self.up(tokens=[TOKEN_A])
         codes = [self.req("GET", "/jobs/" + "a" * 22, token="x" * 20,

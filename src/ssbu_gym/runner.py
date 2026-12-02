@@ -116,6 +116,7 @@ class Job:
     finished: float | None = None
     has_result: bool = False
     has_video: bool = False
+    opponent: str = ""                       # "cpu:<level>[:<character>]" asked for at submit; "" = the server's default
 
 
 @dataclass
@@ -154,6 +155,8 @@ def parse_opponent(spec: str) -> tuple:
     m = CPU_SPEC.fullmatch(spec)
     if not m:
         raise RunnerError(f"bad opponent {spec!r}")
+    if m.group(2) and m.group(2) not in rules.CHARACTERS:
+        raise RunnerError(f"bad opponent {spec!r}: unknown character (one of {', '.join(rules.CHARACTERS)})")
     return int(m.group(1)), m.group(2) or "donkey"
 
 
@@ -346,9 +349,10 @@ class Service:
     def _active(self, client: str | None = None) -> list:
         return [j for j in self._jobs.values() if j.status in ACTIVE and (client is None or j.client == client)]
 
-    def _duplicate(self, client: str, sha: str) -> Job | None:
+    def _duplicate(self, client: str, sha: str, opponent: str = "") -> Job | None:
         for j in self._jobs.values():
-            if j.client == client and j.sha256 == sha and j.status != "failed":
+            if (j.client == client and j.sha256 == sha and j.status != "failed"
+                    and (j.opponent or self.cfg.opponent) == (opponent or self.cfg.opponent)):
                 return j
         return None
 
@@ -365,11 +369,11 @@ class Service:
             raise Rejected(429, f"at most {self.cfg.per_client_per_hour} submissions per hour")
 
     @contextlib.contextmanager
-    def uploading(self, client: str, sha_hint: str | None = None):
+    def uploading(self, client: str, sha_hint: str | None = None, opponent: str = ""):
         """Reserve a slot before the body is read.  Yields the existing job when ``sha_hint`` names a
         duplicate (then there is nothing to read); raises ``Rejected(429)`` when over a limit."""
         with self._lock:
-            dup = self._duplicate(client, sha_hint) if sha_hint else None
+            dup = self._duplicate(client, sha_hint, opponent) if sha_hint else None
             if dup is None:
                 self._check_limits(client, 0)
                 self._uploads[client] = self._uploads.get(client, 0) + 1
@@ -380,18 +384,19 @@ class Service:
                 with self._lock:
                     self._uploads[client] -= 1
 
-    def submit(self, client: str, tmp_path: str, sha256: str, size: int) -> tuple:
+    def submit(self, client: str, tmp_path: str, sha256: str, size: int, opponent: str = "") -> tuple:
         """Queue an uploaded file (inside an ``uploading`` block).  Returns ``(job, created)``; the file
         is moved into the job on success and is the caller's to delete otherwise."""
         why = check_zip(tmp_path)
         if why:
             raise Rejected(400, why)
         with self._lock:
-            dup = self._duplicate(client, sha256)
+            dup = self._duplicate(client, sha256, opponent)
             if dup is not None:
                 return dup, False
             self._check_limits(client, 1)
-            job = Job(id=secrets.token_urlsafe(16), client=client, sha256=sha256, size=size, created=self.wall())
+            job = Job(id=secrets.token_urlsafe(16), client=client, sha256=sha256, size=size, created=self.wall(),
+                      opponent=opponent)
             os.makedirs(os.path.dirname(self.path(job.id, "job.json")), mode=0o700)
             os.replace(tmp_path, self.path(job.id, "submission.zip"))
             self._jobs[job.id] = job
@@ -552,7 +557,8 @@ class Service:
         directory = submission.extract(self.path(job.id, "submission.zip"), self.path(job.id, "src"))
         manifest = submission.read_manifest(directory)
         char = manifest.get("character", "donkey")
-        level, cpu_char = parse_opponent(cfg.opponent)
+        opponent = job.opponent or cfg.opponent
+        level, cpu_char = parse_opponent(opponent)
         matchstr = launch.solo_match(level, char, cpu_char)
         try:
             policy = be.make_policy(directory)
@@ -629,10 +635,10 @@ class Service:
             episodes.append(d)
         capped = res.time_capped
         complete = res.complete and len(res.episodes) == cfg.episodes     # never true when capped
-        return {"format": arena.RESULT_FORMAT, "a": "submission", "b": cfg.opponent,
+        return {"format": arena.RESULT_FORMAT, "a": "submission", "b": job.opponent or cfg.opponent,
                 "competitors": {"a": {"kind": "submission", "sha256": job.sha256, "name": manifest["name"],
                                       "version": manifest["version"], "character": manifest.get("character", "donkey")},
-                                "b": {"spec": cfg.opponent, "kind": "cpu"}},
+                                "b": {"spec": job.opponent or cfg.opponent, "kind": "cpu"}},
                 "seed": cfg.seed, "steps_per_episode": cfg.steps, "episodes_requested": cfg.episodes,
                 "rules": dict(rules.RULES, game_steps=cfg.steps, standard=cfg.steps == rules.GAME_STEPS),
                 "sandbox": True, "fault_penalty": match.FAULT_PENALTY,

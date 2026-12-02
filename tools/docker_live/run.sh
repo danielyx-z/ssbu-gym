@@ -82,7 +82,7 @@ for n in $(seq 1 "$JOBS"); do
   # a different seed file per job, so that the second one is not answered with the first one's result (same sha256)
   S=$SUBMISSION
   if [ "$n" -gt 1 ]; then S=$(mktemp -d /tmp/ssbu-test-sub.XXXXXX); cp -r "$SUBMISSION/." "$S"; echo "# job $n $RANDOM" >> "$S/policy.py"; fi
-  "$ARENA" submit "$S" --server "$URL" --token-file "$TOKENS" --wait --timeout 1800 --out "$D"
+  "$ARENA" submit "$S" --server "$URL" --token-file "$TOKENS" --wait --timeout 1800 --out "$D" ${SUBMIT_ARGS:-}
   r=$?; [ $r -eq 0 ] || RC=$r
   [ "$S" = "$SUBMISSION" ] || rm -rf "$S"
   say "job $n: submit rc=$r after $(($(date +%s) - T0)) s"
