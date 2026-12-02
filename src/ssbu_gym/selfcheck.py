@@ -240,7 +240,7 @@ def run(say=print) -> int:
                 break
     except Exception as exc:                              # noqa: BLE001
         say(f"error: could not run the self-check: {type(exc).__name__}: {exc}")
-        say("see ~/.cache/ssbu_gym/game.log; if the menus stop on the wrong screen, check SSBU_SAVE_BACKUP")
+        say("see logs/game.log; if the menus stop on the wrong screen, check SSBU_SAVE_BACKUP")
         return 2
     finally:
         if d is not None:

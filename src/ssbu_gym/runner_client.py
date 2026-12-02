@@ -247,8 +247,16 @@ def summarize(result: dict, video: str | None, say: Callable[[str], None] = prin
 def submit(target: str, server: str, token: str | None, *, wait_for: bool = False, out: str | None = None,
            timeout: float = 1800.0, opponent: str | None = None, seconds: int | None = None,
            say: Callable[[str], None] = print) -> int:
-    """The whole ``ssbu-arena submit`` command; returns the process exit code."""
-    tmp = None
+    """The whole ``ssbu-arena submit`` command; returns the process exit code.  A waited-for run keeps what it printed
+    as ``submit.log`` in its results folder (``results/job_<id>/`` when the match gave no result)."""
+    tmp = job = directory = None
+    printed: list = []
+    out_say = say
+
+    def say(line: str) -> None:
+        printed.append(str(line))
+        out_say(line)
+
     try:
         if os.path.isdir(target):
             tmp = tempfile.mkdtemp(prefix="ssbu_submit_")
@@ -300,5 +308,10 @@ def submit(target: str, server: str, token: str | None, *, wait_for: bool = Fals
         return EXIT_BAD_SETUP
     finally:
         _IDENTITY.clear()
+        if job and wait_for:
+            directory = directory or out or unique_dir(os.path.join("results", f"job_{job[:8]}"))
+            os.makedirs(directory, exist_ok=True)
+            with open(os.path.join(directory, "submit.log"), "w") as f:
+                f.write("\n".join(printed) + "\n")
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)

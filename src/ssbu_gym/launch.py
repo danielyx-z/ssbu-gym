@@ -152,6 +152,11 @@ SELECT_MARKER = "debug match: select screen: panel 7 forced"
 BUNDLED_SAVE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                             "runtime", "save", "system_data.bin")
 
+def default_log_dir() -> str:
+    """Where the game's logs go: ``logs/`` in the folder you run from (``SSBU_LOG_DIR`` picks another)."""
+    return os.path.abspath(os.environ.get("SSBU_LOG_DIR") or "logs")
+
+
 READY_GO_MARKER = "debug match: fight 0 on"
 #: the ready-go line also says what player 2 is: ``type`` 0 human / 1 CPU, and the CPU's power
 _READY_GO_P2 = re.compile(r"debug match: fight 0 on .*?p2 kind -?\d+ \([^)]*\) type (\d+) cpu power (\d+)")
@@ -319,7 +324,7 @@ class Game:
         self.match = match
         self.recomp = find_recomp(recomp_dir)
         self.speed = int(speed)
-        self.log_dir = os.path.expanduser(log_dir or "~/.cache/ssbu_gym")
+        self.log_dir = os.path.expanduser(log_dir) if log_dir else default_log_dir()
         self.extra_env = dict(extra_env or {})
         self.userdata = userdata        # a save folder (play.sh --userdata); default: the game's own
         self.window = window            # (width, height) of the game window, e.g. (1600, 900)

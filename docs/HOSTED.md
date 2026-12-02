@@ -28,7 +28,7 @@ ssbu-arena submit mybot --seconds 30            # a shorter game: 5 to 180 secon
 
 That is all: the server defaults to the organiser's (`--server` or `SSBU_RUNNER_URL` change it), and `submit` waits for the
 match (`--no-wait` to only upload). Results go to `results/<bot>_v_<opponent>/` (`results/dk-rl-ppo-b1_v_cpu9-robot/`, with
-`result.json` and `video.mp4`; a second run gets `_2`); `--out DIR` picks a folder. If a host locks its runner with a token
+`result.json`, `video.mp4` and `submit.log`; a second run gets `_2`); `--out DIR` picks a folder. If a host locks its runner with a token
 file it tells you the token; set `SSBU_RUNNER_TOKEN`.
 
 `submit` runs `ssbu-arena check` locally first, so a broken bot never leaves your machine. With `--wait` it polls (backing

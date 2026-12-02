@@ -748,7 +748,7 @@ class MockStatus:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--shm", default=schema.SHM_PATH)
-    ap.add_argument("--status", default=os.path.expanduser("~/.cache/ssbu_gym/status.json"))
+    ap.add_argument("--status", default=os.path.join(os.environ.get("SSBU_LOG_DIR") or "logs", "status.json"))
     ap.add_argument("--mock", action="store_true", help="an animated fake match (no game)")
     ap.add_argument("--compact", action="store_true", help="narrow window (620x720) to sit beside the game")
     ap.add_argument("--width", type=int, default=0)

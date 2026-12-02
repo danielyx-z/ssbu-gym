@@ -35,7 +35,7 @@ from ssbu_gym import arena, duel, launch, match, participant, record, rules, san
 
 log = logging.getLogger("ssbu_gym.runner")
 
-DEFAULT_SPOOL = "~/.cache/ssbu_gym/runner"
+DEFAULT_SPOOL = "runner_spool"
 GAME_LOCK = "/tmp/ssbu_game.lock"
 ACTIVE = ("queued", "validating", "running")
 TERMINAL = ("done", "failed", "rejected")

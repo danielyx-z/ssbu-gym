@@ -35,7 +35,7 @@ How the pieces fit and how to play a policy on a live game. There is no simulato
    ```
    `apply` needs a clean checkout at or after the `BASE` commit, refuses a dirty tree, and leaves the checkout as it was if
    the patches do not apply. `build` stops while a game is running (the old binary cannot be replaced) and keeps a backup of
-   the previous binary in `~/.cache/ssbu_gym/host_backups/`.
+   the previous binary in `build-linux/host_backups/` of the checkout.
 3. **Save:** nothing to do, the launcher installs the shipped one. See "The game save" below.
 4. **`ssbu-arena selfcheck`** plays one scripted game on the already-built game (700 decisions, 11 checks, a couple of
    minutes, no rebuild) and verifies the memory reads. It needs an editable install from a checkout and refuses if a game
@@ -60,7 +60,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus,
 
 * `launch.Game` starts the game and the reader, walks the menus with the pads block, and restarts the game if the walk
   lands on the wrong screen. It needs `SSBU_RECOMP_DIR` (or a `ssbu-recomp` checkout beside this repository). Logs go to
-  `~/.cache/ssbu_gym/`. A launch takes about 30 to 40 seconds. `start()` tries 4 times; one menu walk gets 120 seconds by
+  `logs/` in the folder you run from (`SSBU_LOG_DIR` picks another). A launch takes about 30 to 40 seconds. `start()` tries 4 times; one menu walk gets 120 seconds by
   default (`SSBU_MENU_TIMEOUT` shortens it).
 * `SOLO_MATCH` is you against a level-7 CPU on Final Destination, items and hazards off; both default to Donkey Kong.
   `launch.solo_match(level, p1, p2)` picks other fighters. `launch.DUEL_MATCH` is two policies;
@@ -129,6 +129,7 @@ Variables you set:
 | `SSBU_MENU_TIMEOUT` | seconds one menu walk gets before the game is restarted (default 120) |
 | `SSBU_MENU_SPEED` | menu-walk speed; set it for a slow container (default: the game speed) |
 | `SSBU_MENU_EXTRA_A` | extra A presses at the end of the walk (default 0) |
+| `SSBU_LOG_DIR` | where the game logs go (default `logs/` in the folder you run from) |
 | `DISPLAY` | X display for the game window (default `:0`) |
 
 Hooks `launch.Game` sets (all off unless `SSBU_RL=1`):
@@ -171,7 +172,7 @@ own `userdata=` folder is left alone unless `SSBU_SAVE_TARGET` is set. In Docker
 | The menu walk times out in a slow container | Set `SSBU_MENU_SPEED` (and sometimes `SSBU_MENU_EXTRA_A`); see [`docs/DOCKER.md`](DOCKER.md). |
 | `run` says the sandbox is unavailable | Use Linux 6.7+ with Landlock, or `--no-sandbox` for your own code only. |
 | A game is already running | Stop it. One game per machine. |
-| `selfcheck` fails a check | Read `~/.cache/ssbu_gym/game.log`; check the save and the runtime patches. |
+| `selfcheck` fails a check | Read `logs/game.log`; check the save and the runtime patches. |
 
 ## 8. Known limitations
 

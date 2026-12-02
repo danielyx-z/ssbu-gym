@@ -20,7 +20,7 @@ import sys
 import time
 
 DEFAULT_EPISODES = 3
-LOG = os.path.join(os.path.expanduser("~"), ".cache", "ssbu_gym", "view.log")
+LOG = os.path.join(os.environ.get("SSBU_LOG_DIR") or "logs", "view.log")
 
 
 def viewer_command(compact: bool = True, focus: float = 0.0) -> list[str]:

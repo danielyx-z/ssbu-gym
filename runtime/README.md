@@ -40,7 +40,7 @@ ssbu-arena doctor                  # must say "ready"
 
 `apply` needs a clean checkout of upstream at or after the `BASE` commit, refuses a dirty tree, and leaves the checkout as
 it was if the patches do not apply. `build` stops while a game is running (the old binary cannot be replaced) and keeps a
-backup of the previous binary in `~/.cache/ssbu_gym/host_backups/`.
+backup of the previous binary in `build-linux/host_backups/` of the checkout.
 
 If you build the game after applying (the full `scripts/setup.py` build), the patches are simply part of it.
 

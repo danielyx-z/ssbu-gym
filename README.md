@@ -15,6 +15,7 @@ the game's CPU or against someone else's policy. Linux only; MIT licence; no gam
 ### Make a bot (no game)
 
 ```bash
+python3 -m venv .venv && . .venv/bin/activate
 pip install -e .
 ssbu-arena init mybot --author "Your Name"
 ssbu-arena check mybot

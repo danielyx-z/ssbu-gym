@@ -22,7 +22,7 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -e /op
 COPY docker/entrypoint.sh docker/init-volumes.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/init-volumes.sh && mkdir /spool && chown runner /spool
 # HOME is fixed so that any --user id works (an id without a passwd entry would get HOME=/)
-ENV HOME=/home/runner PATH=/opt/venv/bin:$PATH LD_LIBRARY_PATH=/usr/local/lib \
+ENV SSBU_LOG_DIR=/home/runner/.cache/ssbu_gym HOME=/home/runner PATH=/opt/venv/bin:$PATH LD_LIBRARY_PATH=/usr/local/lib \
     SSBU_RECOMP_DIR=/recomp SSBU_RUNNER_SPOOL=/spool SSBU_RUNNER_LOCK=/tmp/ssbu_game.lock \
     SSBU_RUNNER_HOST=0.0.0.0 SSBU_RUNNER_PORT=8080 DISPLAY=:99
 USER runner

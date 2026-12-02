@@ -44,7 +44,6 @@ import time
 
 MIN_SO_BYTES = 100 * 1024 * 1024
 BUILD_LOCK = "/tmp/ssbu_build.lock"
-BACKUP_DIR = os.path.join(os.path.expanduser("~"), ".cache", "ssbu_gym", "host_backups")
 
 
 def find_repo() -> str:
@@ -225,10 +224,11 @@ def main(argv: list[str] | None = None) -> int:
         lock_fd = None
     backup = None
     try:
-        os.makedirs(BACKUP_DIR, exist_ok=True)
+        backups = os.path.join(repo, "build-linux", "host_backups")
+        os.makedirs(backups, exist_ok=True)
         if os.path.exists(exe):
             backup = os.path.join(
-                BACKUP_DIR,
+                backups,
                 f"{os.path.basename(exe)}.{time.strftime('%Y%m%d_%H%M%S')}")
             shutil.copy2(exe, backup)
             print(f"backup: {backup}")

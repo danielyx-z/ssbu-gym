@@ -1047,7 +1047,7 @@ class FullStackTest(unittest.TestCase):
         self.assertIn("video: " + os.path.join(out, "video.mp4"), text)
         self.assertIn("dev feedback only", text)
         self.assertIn("policy faults: 0", text)
-        self.assertEqual(sorted(os.listdir(out)), ["result.json", "video.mp4"])
+        self.assertEqual(sorted(os.listdir(out)), ["result.json", "submit.log", "video.mp4"])
         # the same zip again is the same job (and a cached result), not a second match
         rc2, text2 = self.submit(STARTER, self.url, None, wait_for=True, out=out)
         self.assertIn("already submitted", text2)
