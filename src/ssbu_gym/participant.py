@@ -26,7 +26,7 @@ TEMPLATES = ("bc", "rushdown", "net")
 DEFAULT_TEMPLATE = "bc"
 #: the repository's examples/ folder (an editable install from a checkout is the documented install)
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "examples")
-BC_FILES = ("policy.py", "weights.npz")                 # examples/dk_bc without its test fixture (golden.npz)
+BC_FILES = ("policy.py", "weights.npz")                 # examples/dk_bc; its test reference is tests/fixtures/dk_bc_golden.npz
 
 # ---------------------------------------------------------------------------
 # templates

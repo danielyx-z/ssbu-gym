@@ -152,7 +152,7 @@ class SampleTest(unittest.TestCase):
 
     def test_numpy_network_matches_the_torch_model(self):
         net = self.sample.Network(os.path.join(SAMPLE, "weights.npz"))
-        g = np.load(os.path.join(SAMPLE, "golden.npz"))
+        g = np.load(os.path.join(ROOT, "tests", "fixtures", "dk_bc_golden.npz"))
         for i in range(len(g["windows"])):
             np.testing.assert_allclose(net.logits(g["windows"][i], g["prev"][i]),
                                        g["logits"][i], atol=1e-4)
