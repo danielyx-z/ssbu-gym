@@ -140,6 +140,10 @@ event rules.
 
 ## 6. How a match is scored
 
+**Reading `result.json`:** a match is several games (`summary.episodes`, 2 on the hosted runner). `episodes[i]` is one game: its
+`kos` and `deaths` are at most 3 each (a game ends at 3 stocks lost). `summary.a` / `summary.b` are **totals over all those
+games**, so `kos: 6` after two games is 3 + 3, and `deaths` is the other side's `kos`. `stocks_left` and `percent` exist only per game.
+
 The rules are in one place, `ssbu_gym/rules.py`; this section is its prose version.
 
 * **Set-up:** both players are Donkey Kong on Final Destination (`stage=end`), items and hazards off,
