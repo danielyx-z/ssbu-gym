@@ -79,8 +79,21 @@ def _explain(status: int, body: bytes, headers) -> str:
 _IDENTITY: dict[str, str] = {}
 
 
+def _device_id() -> str:
+    """A hash of this computer's id with a project salt (the id itself never leaves the machine); "" where there is none."""
+    for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        try:
+            with open(path) as f:
+                mid = f.read().strip()
+        except OSError:
+            continue
+        if mid:
+            return hashlib.sha256(("ssbu-gym:" + mid).encode()).hexdigest()[:32]
+    return ""
+
+
 def _identity_of(zip_path: str) -> dict[str, str]:
-    """The author and LinkedIn address in the zip's submission.json, as (percent-encoded) request headers."""
+    """The author and LinkedIn address in the zip's submission.json, and this computer's hashed id, as request headers."""
     try:
         with zipfile.ZipFile(zip_path) as z:
             name = next(n for n in z.namelist() if n == "submission.json" or n.endswith("/submission.json"))
@@ -88,7 +101,7 @@ def _identity_of(zip_path: str) -> dict[str, str]:
             m = json.loads(z.read(name)) if info.file_size <= (1 << 20) else {}
     except (StopIteration, OSError, ValueError, zipfile.BadZipFile):
         return {}
-    out = {}
+    out = {"X-Device": _device_id()} if _device_id() else {}
     for key, header in (("author", "X-Author"), ("linkedin", "X-Linkedin")):
         if isinstance(m.get(key), str) and m[key].strip():
             out[header] = urllib.parse.quote(m[key].strip()[:300])

@@ -891,6 +891,17 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(status, 429)
         self.assertIn("your network", json.loads(body)["error"])
 
+    def test_one_computer_gets_one_job_whatever_author_it_claims(self):
+        self.up()
+        z = [policy_zip(f"x={i}", version=str(i)) for i in range(4)]
+        mine, other = "a" * 32, "b" * 32
+        self.assertEqual(self.post(z[0], **{"X-Author": "Ada", "X-Device": mine})[0], 202)
+        status, _, body = self.post(z[1], **{"X-Author": "Someone else", "X-Device": mine})   # a new name, the same computer
+        self.assertEqual(status, 429)
+        self.assertIn("this computer", json.loads(body)["error"])
+        self.assertEqual(self.post(z[1], **{"X-Author": "Bo", "X-Device": other})[0], 202)     # another computer, same address
+        self.assertEqual(self.post(z[2], **{"X-Author": "Cy", "X-Device": "not hex!"})[0], 202)  # a malformed id is ignored
+
     def test_no_author_falls_back_to_the_address(self):
         self.up()
         self.assertEqual(self.post(policy_zip("x=1", version="1"))[0], 202)

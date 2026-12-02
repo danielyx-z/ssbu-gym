@@ -117,7 +117,8 @@ class Job:
     finished: float | None = None
     has_result: bool = False
     has_video: bool = False
-    ip: str = ""                             # the caller's network address (for the per-network backstop)
+    ip: str = ""                             # the caller's network address (the per-network limit)
+    device: str = ""                         # a salted hash of the caller's computer id (the per-computer limit)
     opponent: str = ""                       # "cpu:<level>[:<character>]" asked for at submit; "" = the server's default
 
 
@@ -285,7 +286,7 @@ class Service:
         self._queue: list[str] = []                        # ids waiting for the worker, oldest first
         self._current: str | None = None
         self._uploads: dict[str, int] = {}
-        self._uploads_ip: dict[str, int] = {}
+        self._uploading: dict[tuple, int] = {}     # uploads in flight, by ("ip" | "device", value)
         self._auth_failures: dict[str, list] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -359,14 +360,17 @@ class Service:
                 return j
         return None
 
-    def _check_limits(self, client: str, mine: int, ip: str = "") -> None:
+    def _check_limits(self, client: str, mine: int, ip: str = "", device: str = "") -> None:
         active = self._active(client)
         if len(active) + self._uploads.get(client, 0) - mine >= self.cfg.per_client_active:
             raise Rejected(429, "you already have a job queued or running"
                                 + (f" (job {active[0].id})" if active else "")
                                 + f": wait for it to finish (at most {self.cfg.per_client_active} at a time)")
-        if ip and sum(1 for j in self._active() if j.ip == ip) + self._uploads_ip.get(ip, 0) - mine >= self.cfg.per_ip_active:
-            raise Rejected(429, f"too many jobs from your network (at most {self.cfg.per_ip_active} at a time)")
+        for attr, value, cap, what in (("device", device, self.cfg.per_client_active, "this computer already has a job queued or running"),
+                                       ("ip", ip, self.cfg.per_ip_active,
+                                        f"too many jobs from your network (at most {self.cfg.per_ip_active} at a time)")):
+            if value and sum(1 for j in self._active() if getattr(j, attr) == value) + self._uploading.get((attr, value), 0) - mine >= cap:
+                raise Rejected(429, what)
         if len(self._active()) + sum(self._uploads.values()) - mine >= self.cfg.max_queue:
             raise Rejected(429, f"the queue is full ({self.cfg.max_queue} jobs): try again later")
         hour = self.wall() - 3600
@@ -374,24 +378,27 @@ class Service:
             raise Rejected(429, f"at most {self.cfg.per_client_per_hour} submissions per hour")
 
     @contextlib.contextmanager
-    def uploading(self, client: str, sha_hint: str | None = None, opponent: str = "", ip: str = ""):
+    def uploading(self, client: str, sha_hint: str | None = None, opponent: str = "", ip: str = "", device: str = ""):
         """Reserve a slot before the body is read.  Yields the existing job when ``sha_hint`` names a
         duplicate (then there is nothing to read); raises ``Rejected(429)`` when over a limit."""
         with self._lock:
             dup = self._duplicate(client, sha_hint, opponent) if sha_hint else None
             if dup is None:
-                self._check_limits(client, 0, ip)
+                self._check_limits(client, 0, ip, device)
                 self._uploads[client] = self._uploads.get(client, 0) + 1
-                self._uploads_ip[ip] = self._uploads_ip.get(ip, 0) + 1
+                for key in (("ip", ip), ("device", device)):
+                    self._uploading[key] = self._uploading.get(key, 0) + 1
         try:
             yield dup
         finally:
             if dup is None:
                 with self._lock:
                     self._uploads[client] -= 1
-                    self._uploads_ip[ip] -= 1
+                    for key in (("ip", ip), ("device", device)):
+                        self._uploading[key] -= 1
 
-    def submit(self, client: str, tmp_path: str, sha256: str, size: int, opponent: str = "", ip: str = "") -> tuple:
+    def submit(self, client: str, tmp_path: str, sha256: str, size: int, opponent: str = "", ip: str = "",
+               device: str = "") -> tuple:
         """Queue an uploaded file (inside an ``uploading`` block).  Returns ``(job, created)``; the file
         is moved into the job on success and is the caller's to delete otherwise."""
         why = check_zip(tmp_path)
@@ -401,9 +408,9 @@ class Service:
             dup = self._duplicate(client, sha256, opponent)
             if dup is not None:
                 return dup, False
-            self._check_limits(client, 1, ip)
+            self._check_limits(client, 1, ip, device)
             job = Job(id=secrets.token_urlsafe(16), client=client, sha256=sha256, size=size, created=self.wall(),
-                      opponent=opponent, ip=ip)
+                      opponent=opponent, ip=ip, device=device)
             os.makedirs(os.path.dirname(self.path(job.id, "job.json")), mode=0o700)
             os.replace(tmp_path, self.path(job.id, "submission.zip"))
             self._jobs[job.id] = job

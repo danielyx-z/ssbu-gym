@@ -9,10 +9,12 @@ it to the tournament manifest (`ssbu-arena manifest check tournament.json`); kee
 
 **No token, no account.** You do not log in. Put your name in `submission.json` (`"author"`: any plain text, at most 100
 characters; `"linkedin"`: an optional `https://www.linkedin.com/...` address). They appear in `result.json` and are not verified.
-They are also how the runner tells people apart, because many people can share one address (a school's wifi): **one queued or
-running job per author** (spelling and case aside; the same name with a different LinkedIn address counts as someone else), so you
-cannot queue a second bot until your first has finished. Behind that sits a looser limit per network address (5 at a time), 20 queued
-in all and 20 submissions per author per hour. A bot with no author falls back to the address.
+The runner tells people apart by two things the client sends, because many people can share one address (a school's wifi):
+the **author** (spelling and case aside; the same name with a different LinkedIn address is someone else) and the **computer**
+(a salted hash of `/etc/machine-id`; the id itself never leaves your machine). You get **one queued or running job per author and
+one per computer**, so you cannot queue a second bot until your first has finished, and changing the name does not help unless you
+also change computers. Behind that sits a looser limit per network address (5 at a time), 20 queued in all and 20 submissions per
+author per hour. A bot with no author, or a client with no machine id, falls back to what it has (ultimately the address).
 
 ## Contestant
 
@@ -73,8 +75,7 @@ address without `--allow-public`. A token file is an optional lock (one token pe
 
 ### Limits (defaults)
 
-Upload 50 MB, declared unpacked size 200 MB, 5000 entries; 1 queued+running job per author (or per token if the host set a token file; per address when there is no author) and 5 per
-network address, 20 in the queue, 20 submissions per author per hour, 10 failed tokens per minute per address, 64 open connections. Match: wall-clock cap 300 s
+Upload 50 MB, declared unpacked size 200 MB, 5000 entries; 1 queued+running job per author (or per token if the host set a token file) and per computer, and 5 per network address, 20 in the queue, 20 submissions per author per hour, 10 failed tokens per minute per address, 64 open connections. Match: wall-clock cap 300 s
 (game start-up excluded: 150 s of its own; whole job hard cap 10 min; the Docker compose file uses 600 s and 15 min,
 because the game is slower in the container). Video: the **first 60 s** of the match (H.264, at most 5 Mbit/s and 50 MB);
 the match continues after the video ends. Retention: finished jobs deleted after 48 h and, when the spool is over
@@ -98,8 +99,8 @@ A failed or missing video never fails the job.
 * A job is reached by its 128-bit random id (the capability), and malformed or unknown ids give the same 404. On a token-locked runner
   only the token that made the job can read it.
 * **The default deployment is open (no token).** Anyone who can reach the address can queue a bot, which then runs in the sandbox
-  on your machine. The author is self-declared, so someone who changes it for every request gets around the one-job-per-author rule; the
-  per-address limit (5 at a time) and the queue cap (20) still apply, so a few addresses can fill the queue. If that happens: stop the tunnel (`docker compose -p ssbu stop tunnel`), or lock it with `--token-file` /
+  on your machine. Author and computer id are self-declared (a modified client can send random ones), so a determined person gets around the
+  one-job rules; the per-address limit (5 at a time) and the queue cap (20) still apply, so a few addresses can fill the queue. If that happens: stop the tunnel (`docker compose -p ssbu stop tunnel`), or lock it with `--token-file` /
   Cloudflare Access. Behind a proxy, per-address limits only work if the runner believes the proxy's `X-Forwarded-For` (below).
 * Not protected: anyone can use the queue (one job at a time per author); the game is shared with
   whatever else holds `/tmp/ssbu_game.lock` (the worker waits for it and reports "queued (waiting for the game)").

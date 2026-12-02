@@ -18,6 +18,17 @@ class Defaults(unittest.TestCase):
             arena.main(["login"])
 
 
+class Device(unittest.TestCase):
+    def test_the_id_is_a_salted_hash_never_the_raw_machine_id(self):
+        raw = open("/etc/machine-id").read().strip() if os.path.exists("/etc/machine-id") else None
+        got = rc._device_id()
+        if raw is None:
+            self.skipTest("no machine-id here")
+        self.assertRegex(got, r"^[0-9a-f]{32}$")
+        self.assertNotIn(raw[:16], got)
+        self.assertEqual(got, rc._device_id())                      # stable
+
+
 class Names(unittest.TestCase):
     def result(self, a, spec, name=None):
         b = {"spec": spec, "kind": "cpu"} if spec.startswith("cpu:") else {"name": name or spec, "kind": "submission"}

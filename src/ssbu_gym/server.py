@@ -196,6 +196,11 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+    def _device(self) -> str:
+        """``X-Device``: the client's salted hash of its computer id (16 to 64 hex digits), or ""."""
+        v = (self.headers.get("X-Device") or "").strip().lower()
+        return v if re.fullmatch(r"[0-9a-f]{16,64}", v) else ""
+
     # -- auth ------------------------------------------------------------------------------------
     def _client(self) -> str | None:
         """The caller's identity, or None after answering 401/429.  With a token file: the token's hash.  Without: the
@@ -340,11 +345,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, str(exc), close=True)
         tmp = os.path.join(svc.incoming, secrets.token_hex(16))
         try:
-            with svc.uploading(client, hint, opponent, self.peer()) as dup:
+            with svc.uploading(client, hint, opponent, self.peer(), self._device()) as dup:
                 if dup is not None:                        # same bytes already known: nothing to read
                     return self._accepted(dup, False, close=True)
                 sha = self._receive(tmp, length)
-                job, created = svc.submit(client, tmp, sha, length, opponent, self.peer())
+                job, created = svc.submit(client, tmp, sha, length, opponent, self.peer(), self._device())
                 return self._accepted(job, created)
         except Rejected as exc:
             self._error(exc.code, exc.message, {"Retry-After": "30"} if exc.code == 429 else None, close=True)
