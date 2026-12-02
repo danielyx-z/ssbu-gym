@@ -491,16 +491,24 @@ class Duel:
             self.object_errors += 1
             self._fext = {}
 
+    def state(self, side: int) -> dict:
+        """The ego state player ``side`` sees for the current decision.
+
+        Read-only: it builds the state from the snapshot, projectiles, extra fighter fields
+        and score already current after the last ``reset`` / ``step``.  It does not read the
+        game or advance the object tracker, so calling it between decisions returns exactly
+        the state the next ``act`` receives.
+        """
+        return ego_state(
+            self._snap, side, frame_skip=self.env.frame_skip,
+            builder=self._builder, projectiles=self._objs,
+            characters=self.characters, stage=self.stage,
+            score=self.keeper.scores[side].as_dict(), step=self.steps_taken,
+            max_steps=self.env.max_steps, fighter_extra=self._fext,
+            stocks=getattr(self, "stocks", rules.STOCKS))
+
     def _states(self) -> tuple:
-        return tuple(
-            None if self._cpu(s) else ego_state(
-                self._snap, s, frame_skip=self.env.frame_skip,
-                builder=self._builder, projectiles=self._objs,
-                characters=self.characters, stage=self.stage,
-                score=self.keeper.scores[s].as_dict(), step=self.steps_taken,
-                max_steps=self.env.max_steps, fighter_extra=self._fext,
-                stocks=getattr(self, "stocks", rules.STOCKS))
-            for s in (0, 1))
+        return tuple(None if self._cpu(s) else self.state(s) for s in (0, 1))
 
     def step(self) -> DuelStep:
         states = self._states()

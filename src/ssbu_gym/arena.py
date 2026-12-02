@@ -116,7 +116,7 @@ def doctor() -> int:
         mark = "ok  " if ok else ("FAIL" if fatal else "warn")
         bad += (not ok) and fatal
         print(f"[{mark}] {name:<{width}}  {detail}")
-    print("ready" if not bad else f"{bad} problem(s)")
+    print("ready (next: ssbu-arena selfcheck verifies the memory reads on the running game)" if not bad else f"{bad} problem(s)")
     return 1 if bad else 0
 
 

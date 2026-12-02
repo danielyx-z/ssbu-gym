@@ -621,6 +621,36 @@ class Game:
                          status_path=os.path.join(self.log_dir, "status.json"),
                          stage=stage.group(1) if stage else None)
 
+    def make_train_env(self, opponent=None, *, seed: int = 0,
+                       max_steps: int = rules.GAME_STEPS, reward=None,
+                       frame_skip: int = rules.FRAME_SKIP, stocks: int = rules.STOCKS,
+                       **duel_kwargs):
+        """A Gymnasium env for training whose state is the tournament's ``act(state)``.
+
+        You are player 1.  ``opponent`` is a policy (start the game with ``launch.duel_match``)
+        or :class:`~ssbu_gym.duel.CPU` (start it with ``launch.solo_match``); the default is
+        the CPU the game was started with.  One ``step`` is one Duel decision (``frame_skip`` game frames).
+
+        ``obs`` is ``state["obs"]`` (112 floats) and ``info["state"]`` is the full ego state,
+        exactly as the next decision's ``act(state)`` receives it (``score``, ``time_left``,
+        ``projectiles``, ``shield_hp``, ``hit_status``, resources, ...).  ``reward`` is
+        ``callable(previous_state, state) -> float``; the default is the change in the
+        learner's ``state["score"]["score"]``.  Decisions have no time limit.
+
+        A reset on a worn-out game (``worn_out()``) closes the Duel and restarts the game
+        automatically.  ``close()`` closes the Duel, not the game.
+        """
+        from ssbu_gym import duel
+        from ssbu_gym.train import TrainEnv
+        if opponent is None:
+            level = re.search(r"\bcpu=(\d)", self.match)
+            if "p2=cpu" not in self.match or not level:
+                raise ValueError("this game has two human players: pass opponent=<policy>")
+            opponent = duel.CPU(int(level.group(1)))        # the level the game was started with
+        return TrainEnv(self, opponent=opponent, seed=seed, max_steps=max_steps,
+                        reward=reward, frame_skip=frame_skip, stocks=stocks,
+                        **duel_kwargs)
+
     def diagnose(self) -> str:
         """What the game log says about resets and the fight, and a saved copy of the log."""
         import shutil
