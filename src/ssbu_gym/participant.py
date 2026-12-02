@@ -132,7 +132,8 @@ def _write(path: str, text: str) -> None:
         f.write(text)
 
 
-def init(name: str, dest: str = ".", template: str = DEFAULT_TEMPLATE, author: str = "") -> str:
+def init(name: str, dest: str = ".", template: str = DEFAULT_TEMPLATE, author: str = "",
+         linkedin: str = "") -> str:
     """Create ``dest/name`` with a manifest and a policy that passes ``check``.  Returns the folder.
 
     Templates: ``bc`` (default) the behavioural-cloned Donkey Kong policy of ``examples/dk_bc``;
@@ -153,8 +154,9 @@ def init(name: str, dest: str = ".", template: str = DEFAULT_TEMPLATE, author: s
     manifest = {"format": submission.FORMAT, "name": folder_name, "version": "0.1.0",
                 "entry": "policy:Policy", "character": "donkey",
                 "requires": ["numpy", "ssbu-gym"], "description": ""}
-    if author:
-        manifest["author"] = author
+    manifest["author"] = author or "anonymous"          # any plain text; shown in the result
+    if linkedin:
+        manifest["linkedin"] = linkedin                 # optional
     _write(os.path.join(folder, "submission.json"), json.dumps(manifest, indent=2) + "\n")
     if template == "bc":
         for f in BC_FILES:

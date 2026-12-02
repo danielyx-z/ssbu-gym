@@ -336,9 +336,9 @@ class AdmissionTest(unittest.TestCase):
         c = runner.Config(spool=tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, c.spool, True)
         self.assertEqual((c.episodes, c.steps, c.max_match_seconds, c.job_timeout, c.max_video_seconds),
-                         (2, rules.GAME_STEPS, 300.0, 600.0, 60.0))
+                         (1, rules.GAME_STEPS, 300.0, 600.0, 60.0))
         full_game = rules.GAME_STEPS / 90.0 + 3.0               # ~90 decisions/s at speed 4, plus the reset
-        self.assertGreaterEqual(c.max_match_seconds, c.episodes * full_game * 1.4)   # two full games, with slack
+        self.assertGreaterEqual(c.max_match_seconds, c.episodes * full_game * 1.4)   # the full games, with slack
         self.assertGreaterEqual(c.job_timeout, c.startup_timeout + c.max_match_seconds)
 
 
@@ -887,15 +887,14 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(extra.recv(100), b"")                      # closed without an answer
 
     # -- binding
-    def test_public_binding_needs_allow_public_and_a_token_file(self):
+    def test_public_binding_needs_allow_public_and_a_token_file_is_optional(self):
         for host in ("0.0.0.0", "::", "192.168.1.5", "example.org"):
             with self.subTest(host):
                 with self.assertRaises(runner.RunnerError):
                     server.check_bind(host, False, [])
                 with self.assertRaises(runner.RunnerError):
-                    server.check_bind(host, True, [])               # allowed, but no tokens
-                with self.assertRaises(runner.RunnerError):
                     server.check_bind(host, False, [TOKEN_A])       # tokens, but not allowed
+                server.check_bind(host, True, [])                   # allowed: open, limited per address
                 server.check_bind(host, True, [TOKEN_A])
         for host in ("127.0.0.1", "::1", "localhost", "127.5.5.5"):
             server.check_bind(host, False, [])

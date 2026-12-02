@@ -22,6 +22,7 @@ import os
 import re
 import sys
 import time
+import urllib.parse
 import zipfile
 import tempfile
 from dataclasses import dataclass, field
@@ -38,8 +39,9 @@ from ssbu_gym.env.gym_obs import PolicyObservation
 FORMAT = "ssbu-submission-v1"
 MANIFEST = "submission.json"
 MANIFEST_KEYS = {"format": str, "name": str, "version": str, "entry": str}
-OPTIONAL_KEYS = {"author": str, "character": str, "requires": list,
+OPTIONAL_KEYS = {"author": str, "linkedin": str, "character": str, "requires": list,
                  "description": str}
+MAX_AUTHOR_CHARS = 100
 #: Per-decision wall-clock budget the tournament uses (seconds).  A decision is
 #: 2 game frames = 1/30 s of game time, but the game waits for the policy.
 DECISION_BUDGET_S = 0.25
@@ -69,6 +71,14 @@ def read_manifest(directory: str) -> dict:
             raise SubmissionError(f"{MANIFEST}: '{key}' must be {typ.__name__}")
     if m["format"] != FORMAT:
         raise SubmissionError(f"{MANIFEST}: format must be '{FORMAT}', got {m['format']!r}")
+    author = m.get("author", "")
+    if len(author) > MAX_AUTHOR_CHARS or any(ord(c) < 32 for c in author):
+        raise SubmissionError(f"{MANIFEST}: 'author' is plain text on one line, at most {MAX_AUTHOR_CHARS} characters")
+    link = m.get("linkedin", "")
+    if link:
+        host = urllib.parse.urlparse(link).hostname or ""
+        if not link.startswith("https://") or not (host == "linkedin.com" or host.endswith(".linkedin.com")) or len(link) > 200:
+            raise SubmissionError(f"{MANIFEST}: 'linkedin' (optional) must be a https://www.linkedin.com/... address")
     if m["entry"].count(":") != 1 or not all(m["entry"].split(":")):
         raise SubmissionError(f"{MANIFEST}: entry must look like 'policy:Policy'")
     return m

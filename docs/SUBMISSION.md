@@ -26,7 +26,9 @@ my_submission/
 | `name` | yes | short name, shown in results |
 | `version` | yes | your version string |
 | `entry` | yes | `"module:Class"`, e.g. `"policy:Policy"` |
-| `author`, `description` | no | free text |
+| `author` | no | who you are: any plain text on one line, at most 100 characters (a name, a handle, a team). Shown in `result.json`; not checked |
+| `linkedin` | no | optional, `https://www.linkedin.com/in/...`; shown in `result.json` |
+| `description` | no | free text |
 | `character` | no | `"donkey"` for the tournament (section 6). The engine can run other fighters, but the event's rules decide |
 | `requires` | no | packages you import, **pinned** (`"numpy==2.1.3"`): it is the record of what your bot ran on, for the host to reproduce. `numpy`, `ssbu-gym` are always there |
 

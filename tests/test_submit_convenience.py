@@ -7,36 +7,15 @@ from unittest import mock
 from ssbu_gym import arena, runner_client as rc
 
 
-class TokenFinding(unittest.TestCase):
-    def setUp(self):
-        self.d = tempfile.mkdtemp()
-        self.addCleanup(__import__("shutil").rmtree, self.d, True)
-        self.home = os.path.join(self.d, "home_token")
-        p = mock.patch.object(rc, "TOKEN_HOME", self.home)
-        p.start(); self.addCleanup(p.stop)
-
-    def write(self, path, text):
-        with open(path, "w") as f:
-            f.write(text)
-
-    def test_order(self):
-        self.write(os.path.join(self.d, "token"), "# mine\nfile-token-file-token\n")
-        self.write(self.home, "home-token-home-token\n")
-        self.assertEqual(rc.find_token(cwd=self.d, env={}), ("file-token-file-token", os.path.join(self.d, "token")))
-        self.assertEqual(rc.find_token(cwd=self.d, env={"SSBU_RUNNER_TOKEN": "env-token-env-token"})[0], "env-token-env-token")
-        self.assertEqual(rc.find_token("flag", cwd=self.d, env={"SSBU_RUNNER_TOKEN": "x"})[0], "flag")
-        os.remove(os.path.join(self.d, "token"))
-        self.assertEqual(rc.find_token(cwd=self.d, env={})[0], "home-token-home-token")
-        os.remove(self.home)
-        self.assertEqual(rc.find_token(cwd=self.d, env={}), (None, ""))
-
-    def test_a_token_file_inside_the_submitted_folder_is_not_used(self):
-        bot = os.path.join(self.d, "bot"); os.mkdir(bot)
-        self.write(os.path.join(bot, "token"), "inside-inside-inside\n")
-        self.assertEqual(rc.find_token(cwd=bot, keep_out=bot, env={})[0], None)
-
+class Defaults(unittest.TestCase):
     def test_the_default_server(self):
         self.assertTrue(rc.DEFAULT_SERVER.startswith("https://"))
+
+    def test_no_token_files_are_read_or_written_in_the_home_folder(self):
+        for name in ("find_token", "read_token_file", "TOKEN_HOME", "TOKEN_NAMES"):
+            self.assertFalse(hasattr(rc, name), name)
+        with self.assertRaises(SystemExit):
+            arena.main(["login"])
 
 
 class Names(unittest.TestCase):
@@ -61,18 +40,37 @@ class Names(unittest.TestCase):
         self.assertEqual(rc.unique_dir(base), base + "_3")
 
 
-class HostTokens(unittest.TestCase):
-    def test_token_new_appends_and_prints(self):
+class Author(unittest.TestCase):
+    def manifest(self, **extra):
+        from ssbu_gym import submission
         d = tempfile.mkdtemp(); self.addCleanup(__import__("shutil").rmtree, d, True)
-        f = os.path.join(d, "tokens.txt")
-        import contextlib, io
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self.assertEqual(arena.main(["token", "new", "--file", f, "--count", "2"]), 0)
-        printed = buf.getvalue().split()
-        self.assertEqual(len(printed), 2)
-        self.assertEqual(open(f).read().split(), printed)
-        self.assertTrue(all(len(t) >= 16 for t in printed))
+        m = {"format": submission.FORMAT, "name": "x", "version": "1", "entry": "policy:Policy", **extra}
+        import json
+        open(os.path.join(d, "submission.json"), "w").write(json.dumps(m))
+        return submission.read_manifest(d), submission
+
+    def test_author_is_plain_text_and_linkedin_is_optional(self):
+        m, _ = self.manifest(author="Ada L. <3 any text", linkedin="https://www.linkedin.com/in/ada")
+        self.assertEqual(m["author"], "Ada L. <3 any text")
+        self.manifest(author="no link at all")
+        self.manifest()                                               # even the author is optional
+
+    def test_bad_values_are_refused_in_plain_words(self):
+        m, sub = self.manifest()
+        for extra in ({"author": "a" * 101}, {"author": "two\nlines"}, {"linkedin": "http://www.linkedin.com/in/x"},
+                      {"linkedin": "https://evil.example/linkedin.com"}, {"linkedin": "https://notlinkedin.com/x"}):
+            with self.subTest(extra), self.assertRaises(sub.SubmissionError):
+                self.manifest(**extra)
+
+    def test_init_writes_the_author(self):
+        from ssbu_gym import participant
+        d = tempfile.mkdtemp(); self.addCleanup(__import__("shutil").rmtree, d, True)
+        f = participant.init("mybot", d, template="rushdown", author="Ada", linkedin="https://www.linkedin.com/in/ada")
+        import json
+        m = json.load(open(os.path.join(f, "submission.json")))
+        self.assertEqual((m["author"], m["linkedin"]), ("Ada", "https://www.linkedin.com/in/ada"))
+        f2 = participant.init("otherbot", d, template="rushdown")
+        self.assertEqual(json.load(open(os.path.join(f2, "submission.json")))["author"], "anonymous")
 
 
 if __name__ == "__main__":

@@ -23,48 +23,10 @@ MAX_DOWNLOAD = 150 << 20
 
 #: The organiser's hosted test service.  ``--server`` or ``SSBU_RUNNER_URL`` replaces it.
 DEFAULT_SERVER = "https://ssbu.yuxuanz.xyz"
-#: Where ``ssbu-arena login`` keeps your token, and the file names looked for in the current folder.
-TOKEN_HOME = os.path.join(os.path.expanduser("~"), ".config", "ssbu", "token")
-TOKEN_NAMES = ("token", "token.txt", ".ssbu_token")
 
 
 class ClientError(Exception):
     """Something to tell the user in one line (no traceback)."""
-
-
-def read_token_file(path: str) -> str | None:
-    """The first token of a file (one per line, blank lines and ``#`` comments ignored)."""
-    with open(path) as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#"):
-                return line
-    return None
-
-
-def find_token(explicit: str | None = None, token_file: str | None = None, *, cwd: str | None = None,
-               keep_out: str | None = None, env=None) -> tuple[str | None, str]:
-    """(token, where it came from).  Order: ``--token``, ``--token-file``, ``SSBU_RUNNER_TOKEN``, a ``token`` / ``token.txt`` /
-    ``.ssbu_token`` file in the current folder, then ``~/.config/ssbu/token`` (written by ``ssbu-arena login``).  A file inside
-    ``keep_out`` (the folder being submitted) is skipped: it would be packed into the zip."""
-    env = os.environ if env is None else env
-    if explicit:
-        return explicit, "--token"
-    if token_file:
-        return read_token_file(token_file), token_file
-    if env.get("SSBU_RUNNER_TOKEN"):
-        return env["SSBU_RUNNER_TOKEN"], "SSBU_RUNNER_TOKEN"
-    inside = os.path.realpath(keep_out) + os.sep if keep_out and os.path.isdir(keep_out) else None
-    here = cwd or os.getcwd()
-    for path in [os.path.join(here, n) for n in TOKEN_NAMES] + [TOKEN_HOME]:
-        if os.path.isfile(path) and not (inside and (os.path.realpath(path) + os.sep).startswith(inside)):
-            try:
-                tok = read_token_file(path)
-            except OSError:
-                continue
-            if tok:
-                return tok, path
-    return None, ""
 
 
 def run_name(result: dict) -> str:
@@ -104,7 +66,7 @@ def _explain(status: int, body: bytes, headers) -> str:
         said = json.loads(body).get("error", "")
     except (ValueError, AttributeError):
         said = ""
-    hint = {401: "the server did not accept the token: check --token / --token-file / SSBU_RUNNER_TOKEN",
+    hint = {401: "this server wants a token: set SSBU_RUNNER_TOKEN",
             413: "the zip is larger than the server accepts",
             429: "the server says to slow down" + (f" (retry in {headers.get('Retry-After')} s)"
                                                    if headers.get("Retry-After") else ""),

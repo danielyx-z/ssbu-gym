@@ -314,7 +314,8 @@ def main(argv=None) -> int:
     i.add_argument("name")
     i.add_argument("--template", choices=participant.TEMPLATES, default="rushdown",
                    help="rushdown: a hand-written bot to edit; net: a numpy neural network to put your weights in")
-    i.add_argument("--author", default="")
+    i.add_argument("--author", default="", help="your name or handle, any plain text (default: anonymous)")
+    i.add_argument("--linkedin", default="", help="optional: your LinkedIn address, https://www.linkedin.com/in/...")
     c = sub.add_parser("check", help="check a submission without a game, and explain what to fix")
     c.add_argument("submission")
     c.add_argument("--no-sandbox", action="store_true", help="run the policy inside this process")
@@ -344,7 +345,7 @@ def main(argv=None) -> int:
     r.add_argument("--window", help="game window size, e.g. 1600x900")
     runner_cli.add_parsers(sub)
     a = ap.parse_args(argv)
-    if a.cmd in ("serve", "submit", "login", "token"):
+    if a.cmd in ("serve", "submit"):
         return runner_cli.dispatch(a)
     if a.cmd == "validate":
         rep = submission.validate(a.submission, a.decisions, sandbox=not a.no_sandbox)
@@ -352,7 +353,7 @@ def main(argv=None) -> int:
         return 0 if rep.ok else 1
     if a.cmd == "init":
         try:
-            folder = participant.init(a.name, template=a.template, author=a.author)
+            folder = participant.init(a.name, template=a.template, author=a.author, linkedin=a.linkedin)
         except (ValueError, FileExistsError, FileNotFoundError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_BAD_SETUP

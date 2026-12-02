@@ -72,7 +72,7 @@ class Config:
     max_upload_bytes: int = 50 << 20
     keep_hours: float = 48.0
     opponent: str = "cpu:7"
-    episodes: int = 2                       # games (3 stocks, 5 minutes each)
+    episodes: int = 1                       # games (3 stocks, 5 minutes each)
     steps: int = arena.EPISODE_STEPS        # decisions on a game's clock (9000 = 5 minutes)
     seed: int = 0
     max_match_seconds: float = 300.0        # two full-length games (104-143 s each measured)
@@ -637,7 +637,8 @@ class Service:
         complete = res.complete and len(res.episodes) == cfg.episodes     # never true when capped
         return {"format": arena.RESULT_FORMAT, "a": "submission", "b": job.opponent or cfg.opponent,
                 "competitors": {"a": {"kind": "submission", "sha256": job.sha256, "name": manifest["name"],
-                                      "version": manifest["version"], "character": manifest.get("character", "donkey")},
+                                      "version": manifest["version"], "character": manifest.get("character", "donkey"),
+                                      "author": manifest.get("author", ""), "linkedin": manifest.get("linkedin", "")},
                                 "b": {"spec": job.opponent or cfg.opponent, "kind": "cpu"}},
                 "seed": cfg.seed, "steps_per_episode": cfg.steps, "episodes_requested": cfg.episodes,
                 "rules": dict(rules.RULES, game_steps=cfg.steps, standard=cfg.steps == rules.GAME_STEPS),

@@ -7,24 +7,22 @@ and plays on the real game and to get a video. To train and evaluate for real, *
 ([ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) + this project's runtime patches, `docs/ENVIRONMENT.md`) and pin
 it to the tournament manifest (`ssbu-arena manifest check tournament.json`); keep using `ssbu-arena run` there.
 
-**What the token is.** The server takes a bearer token (a long random string the host gives you, one per contestant) with every
-request: `--token-file` or `SSBU_RUNNER_TOKEN`. It is not an account. It stops strangers from running code on the host's PC, it
-makes your jobs visible only to you (another token gets a 404 for your job id), and it is what the rate limit and the queue cap
-are counted against. Treat it like a password; the host can revoke it by deleting its line and restarting the runner.
+**No token, no account.** You do not log in. Put your name in `submission.json` (`"author"`: any plain text, at most 100
+characters; `"linkedin"`: an optional `https://www.linkedin.com/...` address). Both are only labels: they appear in `result.json` and
+are not checked. The host tells callers apart by network address (one job at a time per address, 20 queued, 20 submissions per
+hour), not by who they say they are.
 
 ## Contestant
 
 ```bash
-ssbu-arena login                         # once: paste the token the organiser gave you (kept in ~/.config/ssbu/token)
-ssbu-arena submit mybot                  # a folder is checked and packed; a zip is sent as is
+ssbu-arena submit mybot                          # a folder is checked and packed; a zip is sent as is
 ssbu-arena submit mybot --opponent cpu:9:robot
 ```
 
-Nothing else is needed: the server defaults to the organiser's (`--server` or `SSBU_RUNNER_URL` change it), the token is found
-by itself (`--token`, `--token-file`, `SSBU_RUNNER_TOKEN`, a `token` / `token.txt` / `.ssbu_token` file in the current folder, then
-`~/.config/ssbu/token`; a token file inside the bot's own folder is ignored so it is never packed), and `submit` waits for the match by default (`--no-wait`
-to only upload). Results go to `results/<bot>_v_<opponent>/` (`results/dk-rl-ppo-b1_v_cpu9-robot/`, with `result.json` and
-`video.mp4`; a second run gets `_2`); `--out DIR` picks a folder.
+That is all: the server defaults to the organiser's (`--server` or `SSBU_RUNNER_URL` change it), and `submit` waits for the match
+(`--no-wait` to only upload). Results go to `results/<bot>_v_<opponent>/` (`results/dk-rl-ppo-b1_v_cpu9-robot/`, with
+`result.json` and `video.mp4`; a second run gets `_2`); `--out DIR` picks a folder. If a host locks its runner with a token file it
+tells you the token; set `SSBU_RUNNER_TOKEN`.
 
 `submit` runs `ssbu-arena check` locally first, so a broken bot never leaves your machine. With `--wait` it polls
 (backing off, 30 min client timeout by default), then downloads `result.json` and `video.mp4` and prints per-episode
@@ -44,23 +42,23 @@ before the upload is read. Your own fighter is `character` in your `submission.j
 (`ssbu-arena serve --opponent`, `cpu:7`) is used. The CPU opponent is not reproducible between games (it keeps AI state across
 rematches), so a hosted result is a sample, not a ranking.
 
-**Load.** The defaults are 2 full games of 3 stocks / 5 minutes each (about 100 to 120 s each at speed 4 plus start-up), one match
+**Load.** The default is one game of 3 stocks / 5 minutes (a game that ends on stocks takes 1 to 3 minutes of wall clock; a full 5 minutes about 3 to 4, plus start-up), one match
 at a time, 20 queued. That is fine for an occasional burst; a long queue just waits. Raise `--max-queue` and `--keep` only if you
 have the disk (5 GB spool by default).
 
 ## Host
 
 ```bash
-ssbu-arena token new --file tokens.txt          # makes one token, appends it, prints it (one per contestant)
 ssbu-arena serve --spool /var/lib/ssbu-runner --host 127.0.0.1 --port 8080 \
-    [--token-file tokens.txt --allow-public] [--opponent cpu:7 --episodes 2 --steps 9000] \
+    [--allow-public] [--token-file tokens.txt] [--opponent cpu:7 --episodes 1 --steps 9000] \
     [--max-match-seconds 300 --max-video-seconds 60 --max-spool-gb 5 --keep 48]
 ```
 
 Flags also read `SSBU_RUNNER_SPOOL`, `_LOCK`, `_HOST`, `_PORT`, `_TOKEN_FILE`. Logs go to stderr. `DISPLAY` (default
 `:0`) must show the game window; the game needs the usual setup (`ssbu-arena doctor`). Run it as an unprivileged user on a
 machine with no secrets. The service **refuses to start** without the sandbox (Landlock ABI 4+), and refuses a non-loopback
-address without both `--allow-public` and a token file.
+address without `--allow-public`. A token file is an optional lock (one token per line, `--token-file`; clients then set
+`SSBU_RUNNER_TOKEN`); by default the runner is open and limits per address.
 
 ### Endpoints
 
@@ -73,7 +71,7 @@ address without both `--allow-public` and a token file.
 
 ### Limits (defaults)
 
-Upload 50 MB, declared unpacked size 200 MB, 5000 entries; 1 queued+running job per client (token, else IP), 20 in the queue,
+Upload 50 MB, declared unpacked size 200 MB, 5000 entries; 1 queued+running job per client (address, or token if the host set a token file), 20 in the queue,
 20 submissions per client per hour, 10 failed tokens per minute per address, 64 open connections. Match: wall-clock cap 300 s
 (game start-up excluded: 150 s of its own; whole job hard cap 10 min; the Docker compose file uses 600 s and 15 min,
 because the game is slower in the container). Video: the **first 60 s** of the match (H.264, at most 5 Mbit/s and 50 MB);
@@ -95,10 +93,12 @@ A failed or missing video never fails the job.
   unprivileged user and a machine with nothing secret on it.
 * Uploads are size-checked before reading, read with a deadline, spooled under random ids; no client-provided name is used.
   Zips are checked from the central directory (size, entries, path traversal) before anything is extracted.
-* Jobs are visible only to the token (or IP) that made them; unknown, foreign and malformed ids all give the same 404.
-* Tokens are bearer secrets over plain HTTP: put TLS in front of any public use. Without a token file, per-client limits are
-  by IP, which a proxy hides: the proxy must not collapse everyone into one address.
-* Not protected: a contestant with a valid token can still use the queue (one job at a time); the game is shared with
+* Jobs are visible only to the address (or token) that made them; unknown, foreign and malformed ids all give the same 404.
+* **The default deployment is open (no token).** Anyone who can reach the address can queue a bot, which then runs in the sandbox
+  on your machine. Limits are per address (one job at a time, 20 queued, 20 an hour), so a handful of addresses can fill the
+  queue. If that happens: stop the tunnel (`docker compose -p ssbu stop tunnel`), or lock it with `--token-file` /
+  Cloudflare Access. Behind a proxy, per-address limits only work if the runner believes the proxy's `X-Forwarded-For` (below).
+* Not protected: anyone can use the queue (one job at a time per address); the game is shared with
   whatever else holds `/tmp/ssbu_game.lock` (the worker waits for it and reports "queued (waiting for the game)").
 
 ## Putting it on the internet from your own PC (no VPS)
@@ -112,7 +112,7 @@ in front of it adds https. Two ways, both are optional services in `docker/docke
      `docker compose -f docker/docker-compose.yml --profile quick logs tunnel-quick | grep trycloudflare` prints a random
      `https://....trycloudflare.com` address (new at every start; fine for an evening).
    * A fixed address: a free Cloudflare account and a domain on it, a named tunnel pointing at `http://runner:8080`, then
-     `TUNNEL_TOKEN=... docker compose -f docker/docker-compose.yml --profile tunnel up -d`.
+     put `TUNNEL_TOKEN=...` in `docker/.env` (git-ignored), then `docker compose -f docker/docker-compose.yml --profile tunnel up -d`.
    * Cloudflare's terms limit big video through its CDN. The API calls and the 60 s clips (5 to 18 MB) are small, so this is
      fine for a tournament-sized group; read their current terms if you expect heavy use.
 2. **Caddy on your PC with your own domain** (a free DuckDNS name works): forward ports 80 and 443 on your router to this PC, point
@@ -120,11 +120,10 @@ in front of it adds https. Two ways, both are optional services in `docker/docke
    Caddy gets the certificate itself (`docker/Caddyfile.pc`). This publishes your home address and two ports.
 
 Either way the compose file tells the runner to believe the `X-Forwarded-For` of the proxy (see below), so per-address limits see the
-real client. Give each contestant a token (one line each in your token file; restart the runner to load a new one). Tell them the
-address; they run `ssbu-arena login` once and then `ssbu-arena submit mybot`.
+real client. Tell people the address (it is the default of `ssbu-arena submit` if you change `DEFAULT_SERVER` in `runner_client.py`, or they set `SSBU_RUNNER_URL`); they run `ssbu-arena submit mybot`.
 
 Verified (2026-12-01, this machine): the quick tunnel in front of the real runner container and the real game: `/healthz`
-over https, 401 without a token, 429 after ten bad tokens with the runner logging the caller's real public address, then
+over https, the runner logging the caller's real public address, then
 `ssbu-arena submit examples/starter --opponent cpu:3:pikachu --wait` through the public address returned `result.json` and a
 5 MB video. Not verified: the named tunnel and Caddy with a real domain (they need your account / domain), running for days.
 
@@ -150,14 +149,13 @@ contestant --HTTPS--> VPS: Caddy :443 --> VPS 127.0.0.1:18080 ==SSH tunnel (open
    restrictions written in `docker/ssbu-tunnel.service.example` (that key can only open that one port).
 4. Home: copy `docker/ssbu-tunnel.service.example` to `/etc/systemd/system/ssbu-tunnel.service`, change the `CHANGEME`s
    and the VPS name, `systemctl enable --now ssbu-tunnel`.
-5. Check from outside: `curl https://bots.example.org/healthz`, then give each contestant one token:
-   `ssbu-arena submit mybot --server https://bots.example.org --token-file token --wait`.
+5. Check from outside: `curl https://bots.example.org/healthz`, then `ssbu-arena submit mybot --server https://bots.example.org`.
 
-A new token needs a restart of the runner (`docker compose ... restart runner`). Behind the proxy the runner sees
+Behind the proxy the runner sees
 Caddy's address, so it must be told to believe the `X-Forwarded-For` header Caddy sets (`--trusted-proxy NET`, repeatable,
-or `SSBU_RUNNER_TRUSTED_PROXIES`; `docker-compose.yml` sets it for the Docker bridge and loopback). Without it, ten bad
-tokens from one person lock every contestant out for a minute (the failed-token limit is per address). Only list networks
-that really are your proxy: a client's own header is believed from them. The limit on valid tokens is per token either way.
+or `SSBU_RUNNER_TRUSTED_PROXIES`; `docker-compose.yml` sets it for the Docker bridge and loopback). Without it, every
+contestant shares the proxy's address and so one job slot. Only list networks that really are your proxy: a client's own
+header is believed from them.
 Caddy has no rate limiting built in; add a plugin or the VPS firewall if you expect abuse.
 
 ## Without Docker: systemd (not tested)
@@ -168,7 +166,7 @@ Description=ssbu-gym hosted runner
 [Service]
 User=ssbu-runner
 Environment=DISPLAY=:0 SSBU_RECOMP_DIR=/opt/ssbu-recomp SSBU_RUNNER_SPOOL=/var/lib/ssbu-runner
-ExecStart=/opt/ssbu-venv/bin/ssbu-arena serve --token-file /etc/ssbu-runner/tokens --max-spool-gb 5
+ExecStart=/opt/ssbu-venv/bin/ssbu-arena serve --host 127.0.0.1 --max-spool-gb 5
 Restart=on-failure
 NoNewPrivileges=yes
 [Install]

@@ -32,8 +32,10 @@ class ComposeTest(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         env = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", d), "RECOMP": "/x/recomp", "DUMP": "/x/dump",
-               "SAVE": "/x/system_data.bin", "TOKENS": "/x/tokens.txt", **extra}
-        r = subprocess.run(["docker", "compose", "-f", os.path.join(DOCKER, "docker-compose.yml"), "config",
+               "SAVE": "/x/system_data.bin", **extra}
+        empty = os.path.join(d, "empty.env")                 # the host's own docker/.env must not leak into the test
+        open(empty, "w").close()
+        r = subprocess.run(["docker", "compose", "--env-file", empty, "-f", os.path.join(DOCKER, "docker-compose.yml"), "config",
                             "--format", "json"], capture_output=True, text=True, env=env, timeout=60)
         if r.returncode and "not a docker command" in r.stderr:
             self.skipTest("no compose plugin")

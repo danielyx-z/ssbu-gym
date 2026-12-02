@@ -50,16 +50,17 @@ def load_tokens(path: str) -> list:
 
 
 def check_bind(host: str, allow_public: bool, tokens: list) -> None:
-    """Anything but loopback needs ``--allow-public`` and a token file."""
+    """Anything but loopback needs ``--allow-public`` (listening on the network is a decision, not a default).  A token file is an
+    optional lock on top; without one, clients are told apart by address and limited per address."""
     try:
         loopback = ipaddress.ip_address(host).is_loopback
     except ValueError:
         loopback = host == "localhost"
     if loopback:
         return
-    if not allow_public or not tokens:
-        raise RunnerError(f"refusing to listen on {host}: a public address needs --allow-public and a "
-                          "--token-file (or keep 127.0.0.1 and put a TLS proxy in front)")
+    if not allow_public:
+        raise RunnerError(f"refusing to listen on {host}: a public address needs --allow-public "
+                          "(or keep 127.0.0.1 and put a TLS proxy in front)")
 
 
 def parse_range(header: str | None, size: int):

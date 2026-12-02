@@ -1,9 +1,9 @@
 # The hosted runner with the real game.  See docs/DOCKER.md.  Run from the ssbu-gym directory:
 #
-#   export RECOMP=/path/to/ssbu-recomp DUMP=/path/to/dump TOKENS=/path/to/tokens.txt \
-#          SAVE=/path/to/backup/save/save_data/system_data.bin \
-#          SSBU_UID=$(id -u) SSBU_GID=$(id -g)
+#   cp docker/.env.example docker/.env      # once: fill in RECOMP, DUMP, SAVE, SSBU_UID, SSBU_GID (and TUNNEL_TOKEN)
 #   docker compose -f docker/docker-compose.yml up --build -d
+#
+# docker/.env is read by compose by itself and is git-ignored: the settings and the tunnel secret stay in this folder.
 #
 # The host's ssbu-recomp checkout and dump are read-only.  Everything the game writes goes to volumes.
 x-recomp-cache: &recomp-cache runner_cache:${RECOMP:?set RECOMP to the ssbu-recomp checkout}/build-linux/cache
@@ -40,7 +40,7 @@ services:
     depends_on:
       init-volumes: {condition: service_completed_successfully}
     restart: unless-stopped
-    user: "${SSBU_UID:-1000}:${SSBU_GID:-1000}" # must be able to read TOKENS; bash's UID is not exported, hence SSBU_
+    user: "${SSBU_UID:-1000}:${SSBU_GID:-1000}" # bash's UID is not exported, hence SSBU_
     init: true                                  # reaps the game's processes (a zombie ssbu_native looks "running")
     stop_signal: SIGINT                         # `serve` shuts down cleanly on it
     stop_grace_period: 30s
@@ -54,7 +54,6 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: all
       SDL_AUDIODRIVER: dummy                    # no sound device in the container; the game does not need audio
       SSBU_RECOMP_DIR: ${RECOMP}                # same path as on the host: build-linux/state.json holds absolute paths
-      SSBU_RUNNER_TOKEN_FILE: /run/tokens.txt
       # the port is published on 127.0.0.1 only; what reaches it is Caddy (via the tunnel), which appends the real client
       # address to X-Forwarded-For.  The Docker bridge gateway is the peer the runner sees.
       SSBU_RUNNER_TRUSTED_PROXIES: 172.16.0.0/12,127.0.0.0/8
@@ -85,11 +84,6 @@ services:
       - type: bind
         source: ${SAVE:?set SAVE to a known-good system_data.bin}
         target: /seed/system_data.bin
-        read_only: true
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${TOKENS:?set TOKENS to a token file}
-        target: /run/tokens.txt
         read_only: true
         bind: {create_host_path: false}
       - type: bind                              # the host's SDL3 build (not packaged for Ubuntu 24.04)

@@ -19,31 +19,29 @@ The image contains no game files. You mount the `ssbu-recomp` checkout you built
 * A known-good save, the single file `system_data.bin` (restored before every launch; the other files of the save folder
   are not needed: the game made its own).
 * The host's SDL3 (`/usr/local/lib/libSDL3.so.0`, or set `SDL3_LIB`): Ubuntu 24.04 has no package for it.
-* A token file, one bearer token (16+ characters) per line, **readable by `SSBU_UID`**.
 
 ## Start (bash or zsh)
 
 ```bash
 cd ssbu-gym
-python3 -c 'import secrets; print(secrets.token_urlsafe(24))' > tokens.txt && chmod 600 tokens.txt
-export RECOMP=/path/to/ssbu-recomp DUMP=/path/to/dump TOKENS="$PWD/tokens.txt"
-export SAVE=/path/to/backup/save/save_data/system_data.bin
-export SSBU_UID="$(id -u)" SSBU_GID="$(id -g)"
+cp docker/.env.example docker/.env     # git-ignored; set RECOMP, DUMP, SAVE (absolute paths), SSBU_UID, SSBU_GID
 docker compose -f docker/docker-compose.yml up --build -d
 docker compose -f docker/docker-compose.yml logs -f runner      # the runner logs to stderr
 curl http://127.0.0.1:8080/healthz
 docker compose -f docker/docker-compose.yml exec runner ssbu-arena doctor
-ssbu-arena submit examples/starter --server http://127.0.0.1:8080 --token-file tokens.txt --wait --out results/
+ssbu-arena submit examples/starter --server http://127.0.0.1:8080
 ```
 
-All paths must be absolute. `RECOMP`, `DUMP`, `SAVE` and `TOKENS` are required for every compose command (`logs` and
-`down` too). The names are `SSBU_UID`/`SSBU_GID` on purpose: bash's `UID` is read-only and not exported, and `GID` is
-usually unset. Stop with `... down` (add `-v` to also delete the volumes: jobs, videos, the cache copy).
+Compose reads `docker/.env` by itself, so none of this needs `export`s and nothing is kept outside this folder. All paths must be
+absolute. `RECOMP`, `DUMP` and `SAVE` are required for every compose command (`logs` and `down` too). The names are
+`SSBU_UID`/`SSBU_GID` on purpose: bash's `UID` is read-only and not exported, and `GID` is usually unset. Stop with `... down`
+(add `-v` to also delete the volumes: jobs, videos, the cache copy). The runner is open (no token); see the threat model in
+`docs/HOSTED.md`.
 
 | optional | default | |
 |---|---|---|
 | `SSBU_PORT` | `8080` | published on `127.0.0.1` only |
-| `SSBU_SERVE_ARGS` | empty | extra `ssbu-arena serve` flags, e.g. `--episodes 1` (a later flag wins) |
+| `SSBU_SERVE_ARGS` | empty | extra `ssbu-arena serve` flags, e.g. `--episodes 2` (a later flag wins; the default is one game) |
 | `SSBU_WINDOW`, `SSBU_MENU_SPEED`, `SSBU_MENU_EXTRA_A` | `640x360`, `2.5`, `2` | see "Speed" |
 | `SSBU_MEM_LIMIT` | `12g` | container memory limit |
 | `SDL3_LIB` | `/usr/local/lib/libSDL3.so.0` | |
@@ -57,7 +55,7 @@ The image holds a copy of the `ssbu-gym` sources: after changing them, `up --bui
 |---|---|---|
 | `$RECOMP` | same path | **read-only** (`state.json` holds absolute paths) |
 | `$DUMP` | same path | read-only |
-| `$SAVE`, `$TOKENS`, SDL3 | `/seed/system_data.bin`, `/run/tokens.txt`, ... | read-only |
+| `$SAVE`, SDL3 | `/seed/system_data.bin`, ... | read-only |
 | volume `runner_cache` | `$RECOMP/build-linux/cache` | the container's own shader cache |
 | volume `runner_logs` | `$RECOMP/build-linux/logs` | |
 | volume `runner_home` | `/home/runner` | the game's userdata, gym logs, driver caches |
@@ -91,11 +89,10 @@ memory writes; without it, it re-does work every frame. The bot sandbox does not
 * The runner's game lock is inside the container: it does not wait for your host game.
 
 **If you also play or train on the host, give the runner a user id of its own**, so that your `pkill` cannot signal its
-game. The recomp checkout and the dump must be readable by "others", and the token file by that id:
+game. The recomp checkout and the dump must be readable by "others":
 
 ```bash
-export SSBU_UID=12345 SSBU_GID=12345                 # any id you do not use
-chmod 640 tokens.txt && sudo chgrp 12345 tokens.txt
+# in docker/.env: SSBU_UID=12345 and SSBU_GID=12345         # any id you do not use
 ```
 
 (`pgrep` and tools that look the game up by name still see it.)
@@ -129,8 +126,7 @@ did not start"; change `SSBU_MENU_SPEED` (about menu fps / 60; the `speed:` line
   `docker stop` ends with exit code 0.
 * Another uid (12345): two real jobs while a host tool was starting and `pkill`ing its own games; both completed. (The
   same test under the host user's own uid had just failed: the host's `pkill -x ssbu_native` stopped the container's game,
-  and the host also rebuilt the binary in mid-run.) An unreadable token file: the runner restarts in a loop with "cannot
-  read the token file".
+  and the host also rebuilt the binary in mid-run.)
 
 **Not verified:** a cold seed on another machine, a host reboot, running for days, many queued jobs, other GPUs, drivers
 or CPUs, the start-up timeout against a hung game, a run without a host game beside it.
