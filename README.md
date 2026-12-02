@@ -15,7 +15,7 @@ the game's CPU or against someone else's policy. Linux only; MIT licence; no gam
 ### Make a bot (no game)
 
 ```bash
-./ssbu-arena --help                  # in the cloned folder; the first run sets up .venv (nothing to install)
+./setup.sh                          # once, in the cloned folder: makes .venv (nothing else to install)
 . .venv/bin/activate
 ssbu-arena init mybot --author "Your Name"
 ssbu-arena check mybot
