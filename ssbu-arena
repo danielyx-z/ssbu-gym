@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Run the kit straight from a clone, with nothing to install: ./ssbu-arena check mybot
+# The first run makes .venv here with numpy and gymnasium.  After `. .venv/bin/activate`, plain `ssbu-arena`,
+# `ssbu-view`, `ssbu-watch` and `python your_training.py` work from any folder.
+set -e
+root="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+venv="$root/.venv"
+if [ ! -f "$venv/.ready" ]; then
+  echo "first run: creating $venv (downloads numpy and gymnasium once)" >&2
+  python3 -m venv "$venv"
+  "$venv/bin/python" -m pip install -q numpy gymnasium
+  touch "$venv/.ready"
+fi
+# point the environment at this clone (rewritten each time, so a moved folder keeps working)
+site="$("$venv/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+echo "$root/src" > "$site/ssbu_gym_clone.pth"
+for pair in ssbu-arena:arena ssbu-view:scripts.view ssbu-watch:watch; do
+  printf '#!/bin/sh\nexec "%s/bin/python" -m ssbu_gym.%s "$@"\n' "$venv" "${pair#*:}" > "$venv/bin/${pair%%:*}"
+  chmod +x "$venv/bin/${pair%%:*}"
+done
+exec "$venv/bin/python" -m ssbu_gym.arena "$@"

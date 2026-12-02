@@ -4,7 +4,8 @@ You write a **bot** (a policy): every 2 game frames it sees the state of the fig
 not need the game to get started.
 
 ```bash
-pip install -e .
+./ssbu-arena --help                  # in the cloned folder; the first run sets up .venv (nothing to install)
+. .venv/bin/activate
 ssbu-arena init mybot
 ssbu-arena check mybot
 # ... edit mybot/policy.py ...

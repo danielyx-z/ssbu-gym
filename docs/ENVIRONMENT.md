@@ -38,7 +38,7 @@ How the pieces fit and how to play a policy on a live game. There is no simulato
    the previous binary in `build-linux/host_backups/` of the checkout.
 3. **Save:** nothing to do, the launcher installs the shipped one. See "The game save" below.
 4. **`ssbu-arena selfcheck`** plays one scripted game on the already-built game (700 decisions, 11 checks, a couple of
-   minutes, no rebuild) and verifies the memory reads. It needs an editable install from a checkout and refuses if a game
+   minutes, no rebuild) and verifies the memory reads. It refuses if a game
    is already running.
 
 ## 3. Start the game and play the CPU

@@ -23,7 +23,7 @@ import tempfile
 
 from ssbu_gym import launch
 
-#: the repository's runtime/ folder next to src/ (an editable install from a checkout is the documented install)
+#: the repository's runtime/ folder next to src/ (run from a clone: ./ssbu-arena)
 RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "runtime")
 BRANCH = "rl-runtime"
 #: strings only the patched runtime contains (source files and the built binary)

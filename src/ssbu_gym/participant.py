@@ -24,7 +24,7 @@ from ssbu_gym import rules, state_schema, submission
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}")
 TEMPLATES = ("bc", "rushdown", "net")
 DEFAULT_TEMPLATE = "bc"
-#: the repository's examples/ folder (an editable install from a checkout is the documented install)
+#: the repository's examples/ folder (run from a clone: ./ssbu-arena)
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "examples")
 BC_FILES = ("policy.py", "weights.npz")                 # examples/dk_bc; its test reference is tests/fixtures/dk_bc_golden.npz
 
@@ -163,7 +163,7 @@ def init(name: str, dest: str = ".", template: str | None = None, author: str = 
     source = os.path.join(EXAMPLES, "dk_bc")
     if template == "bc" and not all(os.path.isfile(os.path.join(source, f)) for f in BC_FILES):
         raise FileNotFoundError(f"the behavioural-clone template is in {source}, which is missing: install from a "
-                                "checkout of the repository (pip install -e .), or use --template rushdown")
+                                "clone of the repository (./ssbu-arena), or use --template rushdown")
     os.makedirs(folder, exist_ok=True)
     manifest = {"format": submission.FORMAT, "name": folder_name, "version": "0.1.0",
                 "entry": "policy:Policy", "character": character,

@@ -171,7 +171,8 @@ The rules are in one place, `ssbu_gym/rules.py`; this section is its prose versi
 ## 7. Check it without a game
 
 ```bash
-pip install -e .                               # the ssbu-gym repo
+./ssbu-arena --help                  # in the cloned folder; the first run sets up .venv (nothing to install)
+. .venv/bin/activate
 ssbu-arena init my_submission                  # (to start) a folder that already runs
 ssbu-arena check my_submission                 # the check below + explanations of common mistakes
 ssbu-arena pack my_submission                  # check again, then my_submission-VERSION.zip to send in

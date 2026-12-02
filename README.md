@@ -15,8 +15,8 @@ the game's CPU or against someone else's policy. Linux only; MIT licence; no gam
 ### Make a bot (no game)
 
 ```bash
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e .
+./ssbu-arena --help                  # in the cloned folder; the first run sets up .venv (nothing to install)
+. .venv/bin/activate
 ssbu-arena init mybot --author "Your Name"
 ssbu-arena check mybot
 ssbu-arena submit mybot
@@ -41,8 +41,8 @@ fighter. More: [`docs/QUICKSTART.md`](docs/QUICKSTART.md), [`docs/HOSTED.md`](do
 3. **The save is included** (`runtime/save/system_data.bin`: all fighters and the menu settings the launcher expects).
    Every launch copies it into the game; your own save is kept once as `system_data.bin.before-ssbu-gym`.
 4. **`ssbu-arena doctor`** — must print `ready`.
-5. **`ssbu-arena selfcheck`** — one scripted game on the built game, 11 memory checks, a couple of minutes. Needs an
-   editable install from a checkout.
+5. **`ssbu-arena selfcheck`** — one scripted game on the built game, 11 memory checks, a couple of minutes. Run it from the
+   cloned folder.
 6. **`ssbu-arena manifest check tournament.json`** — errors if the game version, `main.elf`, runtime tree or match
    settings differ; warns on Python, numpy and gymnasium.
 7. **Train** with `game.make_train_env(...)` ([`docs/TRAINING.md`](docs/TRAINING.md)).
