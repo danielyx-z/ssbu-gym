@@ -31,6 +31,11 @@ FALLBACK_REGION = (0, 0, 1280, 720)    # (x, y, width, height) when the window c
 CAP = ["-maxrate", "1200k", "-bufsize", "2400k"]
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "32", *CAP]
 NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "32", "-b:v", "0", *CAP]
+# --hd: 1280x720 at quality 24 under 3 Mbit/s: at most ~22 MB a minute, a full game ~70 MB (HD_MAX_BYTES)
+HD_MAX_BYTES = 100 * 1024 * 1024
+HD_CAP = ["-maxrate", "3M", "-bufsize", "6M"]
+HD_X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24", *HD_CAP]
+HD_NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "24", "-b:v", "0", *HD_CAP]
 
 
 @dataclass
@@ -78,8 +83,10 @@ class Recorder:
                  region: tuple | None = None, fallback_region: tuple = FALLBACK_REGION,
                  locate: Callable[[], tuple | None] = game_window_region,
                  max_seconds: float = MAX_SECONDS, max_bytes: int = MAX_BYTES,
-                 stop_timeout: float = 10.0, start_check: float = 1.0):
-        self.path = path
+                 stop_timeout: float = 10.0, start_check: float = 1.0, hd: bool = False):
+        self.path, self.hd = path, bool(hd)
+        if self.hd and max_bytes == MAX_BYTES:
+            max_bytes = HD_MAX_BYTES
         self.display = display or os.environ.get("DISPLAY") or ":0"
         self.ffmpeg, self.fps = ffmpeg, int(fps)
         self.region, self.fallback_region, self.locate = region, tuple(fallback_region), locate
@@ -114,6 +121,8 @@ class Recorder:
             if w < 16 or h < 16:
                 return self._fail(f"the capture region {w}x{h} is too small")
             self.encoder, enc = pick_encoder(self.ffmpeg, env)
+            if self.hd:
+                enc = HD_NVENC if self.encoder == "h264_nvenc" else HD_X264
             os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
             self._log = open(self._log_path, "wb")
             cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",

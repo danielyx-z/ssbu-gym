@@ -214,3 +214,13 @@ class RetimeTest(unittest.TestCase):
             self.assertFalse(rec.retime(1.7))
             self.assertEqual(open(path, "rb").read(), b"not really a video")
             self.assertEqual(os.listdir(d), ["video.mp4"])
+
+
+class HdTest(unittest.TestCase):
+    def test_hd_has_a_bigger_budget_and_a_worst_case_that_fits(self):
+        rec = record.Recorder("/tmp/x.mp4", hd=True)
+        self.assertEqual(rec.max_bytes, record.HD_MAX_BYTES)
+        self.assertEqual(record.Recorder("/tmp/x.mp4").max_bytes, record.MAX_BYTES)
+        for args in (record.HD_X264, record.HD_NVENC):
+            rate, buf = (int(args[args.index(k) + 1][:-1]) for k in ("-maxrate", "-bufsize"))
+            self.assertLess((rate * (record.MAX_SECONDS + record.SAFETY_SECONDS) + buf) * 1e6 / 8, record.HD_MAX_BYTES)

@@ -309,7 +309,7 @@ class Game:
                  speed: int = 4, log_dir: str | None = None,
                  extra_env: dict | None = None, display: str | None = None,
                  backend: str | None = None,
-                 window: tuple[int, int] | None = None,
+                 window: tuple[int, int] | None = None, menu_speed: float | None = None,
                  userdata: str | None = None,
                  log: Callable[[str], None] = print):
         # "pads": the synthetic pads block, one pad per player (default).  With a human
@@ -327,6 +327,7 @@ class Game:
         self.log_dir = os.path.expanduser(log_dir) if log_dir else default_log_dir()
         self.extra_env = dict(extra_env or {})
         self.userdata = userdata        # a save folder (play.sh --userdata); default: the game's own
+        self.menu_speed = menu_speed    # the menu walk's speed when it is not the game speed (a big window in a slow container)
         self.window = window            # (width, height) of the game window, e.g. (1600, 900)
         self.display = display or os.environ.get("DISPLAY") or ":0"
         self.log = log
@@ -572,7 +573,7 @@ class Game:
         # the button holds and waits assume the game really runs at ``speed`` x 60 fps; where it cannot (the
         # runner's container presents into Xvfb at well under that) set SSBU_MENU_SPEED to what it does reach
         try:
-            speed = float(os.environ.get("SSBU_MENU_SPEED") or self.speed)
+            speed = self.menu_speed or float(os.environ.get("SSBU_MENU_SPEED") or self.speed)
         except ValueError:
             raise LaunchError("SSBU_MENU_SPEED must be a number") from None
         try:

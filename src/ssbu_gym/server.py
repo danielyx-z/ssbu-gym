@@ -350,13 +350,17 @@ class Handler(BaseHTTPRequestHandler):
             if not re.fullmatch(r"\d{1,4}", seconds) or not 5 <= int(seconds) <= cap:
                 return self._error(400, f"--seconds must be a whole number from 5 to {cap}", close=True)
             steps = int(seconds) * 30
+        video = (self.headers.get("X-Video") or "").strip().lower()
+        if video not in ("", "low", "hd"):
+            return self._error(400, "--hd: the video is low (default) or hd", close=True)
+        hd = video == "hd"
         tmp = os.path.join(svc.incoming, secrets.token_hex(16))
         try:
-            with svc.uploading(client, hint, opponent, self.peer(), self._device(), steps) as dup:
+            with svc.uploading(client, hint, opponent, self.peer(), self._device(), steps, hd) as dup:
                 if dup is not None:                        # same bytes already known: nothing to read
                     return self._accepted(dup, False, close=True)
                 sha = self._receive(tmp, length)
-                job, created = svc.submit(client, tmp, sha, length, opponent, self.peer(), self._device(), steps)
+                job, created = svc.submit(client, tmp, sha, length, opponent, self.peer(), self._device(), steps, hd)
                 return self._accepted(job, created)
         except Rejected as exc:
             self._error(exc.code, exc.message, {"Retry-After": "30"} if exc.code == 429 else None, close=True)

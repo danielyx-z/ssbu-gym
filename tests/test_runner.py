@@ -907,6 +907,14 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.post(z[1], **{"X-Author": "Bo", "X-Device": other})[0], 202)     # another computer, same address
         self.assertEqual(self.post(z[2], **{"X-Author": "Cy", "X-Device": "not hex!"})[0], 202)  # a malformed id is ignored
 
+    def test_hd_is_a_per_job_choice_and_bad_values_are_refused(self):
+        self.up()
+        status, _, body = self.post(policy_zip("x=1", version="1"), **{"X-Video": "ultra"})
+        self.assertEqual(status, 400)
+        status, _, body = self.post(policy_zip("x=1", version="1"), **{"X-Video": "hd"})
+        self.assertEqual(status, 202)
+        self.assertTrue(self.svc._jobs[json.loads(body)["job"]].hd)
+
     def test_a_shorter_game_can_be_asked_for_up_to_the_full_length(self):
         self.up(steps=5400)
         for bad in ("4", "181", "abc", "-5", "1e3", "0"):

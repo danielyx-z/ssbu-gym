@@ -37,6 +37,7 @@ log = logging.getLogger("ssbu_gym.runner")
 
 DEFAULT_SPOOL = "runner_spool"
 GAME_LOCK = "/tmp/ssbu_game.lock"
+HD_MENU_SPEED = float(os.environ.get("SSBU_MENU_SPEED_HD") or 1.25)     # see docker-compose.yml: menu fps / 60
 ACTIVE = ("queued", "validating", "running")
 TERMINAL = ("done", "failed", "rejected")
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
@@ -84,6 +85,7 @@ class Config:
     per_client_per_hour: int = 20
     decisions: int = 100                    # synthetic decisions the check runs
     window: tuple | None = None             # game window size (w, h)
+    hd_window: tuple = (1280, 720)          # the window of a job that asked for a high-resolution video
     record_video: bool = True
     max_video_seconds: float = record.MAX_SECONDS   # the video is the first N seconds of the match
     max_spool_bytes: int = 5 << 30                  # oldest finished jobs go first when the spool is bigger
@@ -116,6 +118,7 @@ class Job:
     has_video: bool = False
     ip: str = ""                             # the caller's network address (the per-network limit)
     device: str = ""                         # a salted hash of the caller's computer id (the per-computer limit)
+    hd: bool = False                         # a high-resolution video was asked for (--hd)
     steps: int = 0                           # decisions asked for at submit (--seconds x 30); 0 = the server's default
     opponent: str = ""                       # "cpu:<level>[:<character>]" asked for at submit; "" = the server's default
 
@@ -135,11 +138,17 @@ def default_backends(cfg: Config) -> Backends:
         ok = participant.check(path, decisions=cfg.decisions, sandbox=True, out=lines.append)
         return ok, lines
 
-    def make_game(matchstr: str):
+    def make_game(matchstr: str, hd: bool = False):
+        if hd:       # a bigger window: the menus run slower, so the menu walk's button holds are longer
+            return launch.Game(matchstr, speed=4, window=cfg.hd_window, menu_speed=HD_MENU_SPEED,
+                               log=lambda m: log.info("game: %s", m))
         return launch.Game(matchstr, speed=4, window=cfg.window, log=lambda m: log.info("game: %s", m))
 
+    def make_recorder(path: str, hd: bool = False):
+        return record.Recorder(path, max_seconds=cfg.max_video_seconds, **({"hd": True} if hd else {}))
+
     return Backends(validate=validate, make_policy=lambda d: sandbox.SandboxedPolicy(d),
-                    make_game=make_game, make_recorder=lambda p: record.Recorder(p, max_seconds=cfg.max_video_seconds))
+                    make_game=make_game, make_recorder=make_recorder)
 
 
 # -- helpers ------------------------------------------------------------------------------------
@@ -351,11 +360,11 @@ class Service:
     def _active(self, client: str | None = None) -> list:
         return [j for j in self._jobs.values() if j.status in ACTIVE and (client is None or j.client == client)]
 
-    def _duplicate(self, client: str, sha: str, opponent: str = "", steps: int = 0) -> Job | None:
+    def _duplicate(self, client: str, sha: str, opponent: str = "", steps: int = 0, hd: bool = False) -> Job | None:
         for j in self._jobs.values():
             if (j.client == client and j.sha256 == sha and j.status != "failed"
                     and (j.opponent or self.cfg.opponent) == (opponent or self.cfg.opponent)
-                    and (j.steps or self.cfg.steps) == (steps or self.cfg.steps)):
+                    and (j.steps or self.cfg.steps) == (steps or self.cfg.steps) and j.hd == hd):
                 return j
         return None
 
@@ -378,11 +387,11 @@ class Service:
 
     @contextlib.contextmanager
     def uploading(self, client: str, sha_hint: str | None = None, opponent: str = "", ip: str = "", device: str = "",
-                  steps: int = 0):
+                  steps: int = 0, hd: bool = False):
         """Reserve a slot before the body is read.  Yields the existing job when ``sha_hint`` names a
         duplicate (then there is nothing to read); raises ``Rejected(429)`` when over a limit."""
         with self._lock:
-            dup = self._duplicate(client, sha_hint, opponent, steps) if sha_hint else None
+            dup = self._duplicate(client, sha_hint, opponent, steps, hd) if sha_hint else None
             if dup is None:
                 self._check_limits(client, 0, ip, device)
                 self._uploads[client] = self._uploads.get(client, 0) + 1
@@ -398,19 +407,19 @@ class Service:
                         self._uploading[key] -= 1
 
     def submit(self, client: str, tmp_path: str, sha256: str, size: int, opponent: str = "", ip: str = "",
-               device: str = "", steps: int = 0) -> tuple:
+               device: str = "", steps: int = 0, hd: bool = False) -> tuple:
         """Queue an uploaded file (inside an ``uploading`` block).  Returns ``(job, created)``; the file
         is moved into the job on success and is the caller's to delete otherwise."""
         why = check_zip(tmp_path)
         if why:
             raise Rejected(400, why)
         with self._lock:
-            dup = self._duplicate(client, sha256, opponent, steps)
+            dup = self._duplicate(client, sha256, opponent, steps, hd)
             if dup is not None:
                 return dup, False
             self._check_limits(client, 1, ip, device)
             job = Job(id=secrets.token_urlsafe(16), client=client, sha256=sha256, size=size, created=self.wall(),
-                      opponent=opponent, ip=ip, device=device, steps=steps)
+                      opponent=opponent, ip=ip, device=device, steps=steps, hd=hd)
             os.makedirs(os.path.dirname(self.path(job.id, "job.json")), mode=0o700)
             os.replace(tmp_path, self.path(job.id, "submission.zip"))
             self._jobs[job.id] = job
@@ -573,6 +582,7 @@ class Service:
         char = manifest.get("character", "donkey")
         opponent = job.opponent or cfg.opponent
         steps = job.steps or cfg.steps
+        hd_kw = {"hd": True} if job.hd else {}
         level, cpu_char = parse_opponent(opponent)
         matchstr = launch.solo_match(level, char, cpu_char)
         try:
@@ -585,7 +595,7 @@ class Service:
         def start_game():
             if ctx.reason is not None:
                 raise JobAborted(ctx.reason)                # no restarts after the supervisor gave up
-            game = holder["game"] = be.make_game(matchstr)
+            game = holder["game"] = be.make_game(matchstr, **hd_kw)
             ctx.track(game.stop)                            # so a start-up that hangs can be killed
             ctx.set_phase("starting")
             try:
@@ -625,7 +635,7 @@ class Service:
             self._log(job, f"game problem, restarting: {infra_errors[-1][:300]}")
             stop_game()
 
-        recorder = be.make_recorder(self.path(job.id, "video.mp4")) if cfg.record_video else None
+        recorder = be.make_recorder(self.path(job.id, "video.mp4"), **hd_kw) if cfg.record_video else None
         video = record.RecordResult(False, "video recording is switched off")
         t0 = self.clock()
         try:
