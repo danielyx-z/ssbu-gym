@@ -6,7 +6,7 @@ never rankable (`"rankable": false` in the result), and the CPU opponent is not 
 loads and plays on the real game and to get a video. To train and evaluate for real, **run your own copy** of the game
 ([ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) + this project's runtime patches,
 [`docs/ENVIRONMENT.md`](ENVIRONMENT.md)) and pin it to the tournament manifest
-(`ssbu-arena manifest check tournament.json`); keep using `ssbu-arena run` there.
+(`ssbu-arena manifest check runtime/tournament.json`); keep using `ssbu-arena run` there.
 
 **No token, no account.** You do not log in. Put your name in `submission.json` (`"author"`: any plain text, at most 100
 characters; `"linkedin"`: an optional `https://www.linkedin.com/...` address). They appear in `result.json` and are not

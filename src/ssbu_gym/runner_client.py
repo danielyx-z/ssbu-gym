@@ -33,7 +33,7 @@ class ClientError(Exception):
 def run_name(result: dict) -> str:
     """``<bot>_v_<opponent>``, from a result: ``dk-rl-ppo-b1_v_cpu9-robot``, ``mybot_v_otherbot``."""
     def clean(x: str) -> str:
-        x = "".join(c if c.isalnum() or c in "-." else "-" for c in str(x).replace(":", "")).strip("-.")
+        x = "".join(c if c.isalnum() or c in "-._" else "-" for c in str(x).replace(":", "")).strip("-._")
         return x[:40] or "x"
     comp = result.get("competitors") or {}
     a = (comp.get("a") or {}).get("name") or "bot"

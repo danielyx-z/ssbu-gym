@@ -1,7 +1,7 @@
 """A manifest that pins what a tournament runs on, so results are comparable.
 
-    ssbu-arena manifest write tournament.json     # the host, once
-    ssbu-arena manifest check tournament.json     # anyone, before a run
+    ssbu-arena manifest write runtime/tournament.json     # the host, once
+    ssbu-arena manifest check runtime/tournament.json     # anyone, before a run
 
 It records the game version, the ssbu-recomp commit and the hash of its
 ``runtime/`` tree (the part this project patches), the hash of the built binary,

@@ -1,7 +1,7 @@
 """Decisions per second of the game INSIDE the runner container (never run this on a host with a game of your own:
 it uses the shared /dev/shm blocks and stops any ssbu_native it can see).
 
-    docker compose cp tools/docker_live/speed.py runner:/tmp/speed.py
+    docker compose cp tools/docker_speed.py runner:/tmp/speed.py
     docker compose exec runner python3 /tmp/speed.py [WxH] [NAME=VALUE ...]      # while no job is running
 
 Starts one fight against the CPU, steps 600 decisions with a trivial policy and prints one JSON line.

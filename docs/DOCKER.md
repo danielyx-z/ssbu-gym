@@ -130,4 +130,4 @@ did not start"; change `SSBU_MENU_SPEED` (about menu fps / 60; the `speed:` line
 **Not verified:** a cold seed on another machine, a host reboot, running for days, many queued jobs, other GPUs, drivers
 or CPUs, the start-up timeout against a hung game, a run without a host game beside it.
 
-`tools/docker_live/speed.py` measures decisions per second inside the container.
+`tools/docker_speed.py` measures decisions per second inside the container.

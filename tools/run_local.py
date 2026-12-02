@@ -1,7 +1,7 @@
 """Run a submission folder on the real game, the way the tournament does: one game of 3 stocks, 3 minutes.
 
-    python examples/scripts/run_local.py examples/bot_starter            # against the level-7 CPU
-    python examples/scripts/run_local.py examples/bot_starter examples/bot_dk_bc   # against another policy
+    python tools/run_local.py examples/bot_starter            # against the level-7 CPU
+    python tools/run_local.py examples/bot_starter examples/bot_dk_bc   # against another policy
 
 Needs the game built (see README, `ssbu-arena doctor`).  This is the loop that
 ``ssbu-arena run`` wraps; read it to see how the env, your policy and the score fit.

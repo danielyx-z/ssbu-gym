@@ -29,7 +29,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:       # you (player 1) aga
     env.close()
 ```
 
-`examples/scripts/train_loop.py` is this loop with a few episodes.
+`tools/train_loop.py` is this loop with a few episodes.
 
 `make_train_env` is the environment to use for the tournament. `info["state"]` is exactly the dict a submission's
 `act(state)` receives at the next decision (`self`/`opponent`, `projectiles`, `score`, `time_left`, ...); `obs` is

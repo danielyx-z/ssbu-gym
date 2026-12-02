@@ -43,7 +43,7 @@ fighter. More: [`docs/QUICKSTART.md`](docs/QUICKSTART.md), [`docs/HOSTED.md`](do
 4. **`ssbu-arena doctor`** — must print `ready`.
 5. **`ssbu-arena selfcheck`** — one scripted game on the built game, 11 memory checks, a couple of minutes. Run it from the
    cloned folder.
-6. **`ssbu-arena manifest check tournament.json`** — errors if the game version, `main.elf`, runtime tree or match
+6. **`ssbu-arena manifest check runtime/tournament.json`** — errors if the game version, `main.elf`, runtime tree or match
    settings differ; warns on Python, numpy and gymnasium.
 7. **Train** with `game.make_train_env(...)` ([`docs/TRAINING.md`](docs/TRAINING.md)).
 8. **`ssbu-arena check mybot`** — loads in the tournament sandbox and answers in time.
@@ -109,13 +109,13 @@ purpose: with the real rule the game ends the fight itself and the reset between
 | [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) | how the game, the state and the pads connect; setup, switches, save, troubleshooting |
 | [`docs/HOSTED.md`](docs/HOSTED.md), [`docs/DOCKER.md`](docs/DOCKER.md) | the hosted runner: using it, hosting it (Docker, Cloudflare tunnel) |
 
-## Examples
+## Examples and tools
 
 * `examples/bot_starter/`: a short hand-written bot. Copy it and edit.
 * `examples/bot_dk_bc/`: a behaviour-cloned recurrent policy (numpy only); a baseline to beat.
-* `examples/scripts/train_loop.py`: a minimal `make_train_env` loop with random actions.
-* `examples/scripts/run_local.py <bot> [other bot]`: one game on the real game.
-* `examples/scripts/probe_objects.py <character>`: lists the projectile kinds a character makes.
+* `tools/train_loop.py`: a minimal `make_train_env` loop with random actions.
+* `tools/run_local.py <bot> [other bot]`: one game on the real game.
+* `tools/probe_objects.py <character>`: lists the projectile kinds a character makes.
 
 ## Layout
 
@@ -123,7 +123,9 @@ purpose: with the real rule the game ends the fight itself and the reset between
 src/ssbu_gym/  env/ (Gymnasium env)  memory/ (state block)  input/ (reset, lockstep gate, pads)  launch.py  rules.py  duel.py  match.py
                submission.py participant.py (init/check/pack)  runner*.py server.py (hosted runner)  helpers.py  nn.py (numpy nets)
 runtime/       the patches that add the RL hooks to ssbu-recomp      docker/  the hosted runner image and compose file
-examples/  tests/ (pure tests; live ones with SSBU_LIVE=1)           tools/  gen_kinds.py, docker_live/speed.py
+examples/       bot_starter, bot_dk_bc (submission folders)
+tools/          run_local.py, train_loop.py, probe_objects.py, gen_*.py, docker_speed.py
+tests/          pure tests; live ones with SSBU_LIVE=1
 ```
 
 Requirements: Linux (Landlock + seccomp need kernel 6.7+, `/dev/shm`, X11), Python 3.10+, numpy, gymnasium. Playing live also

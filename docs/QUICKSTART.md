@@ -87,7 +87,7 @@ This needs the game built from **your own** dump and the runtime with the RL pat
 [`docs/ENVIRONMENT.md`](ENVIRONMENT.md). No game? `ssbu-arena submit mybot` (no account, no token) sends the bot to the
 organiser's hosted runner and brings back `result.json` and the video. That is a **test service** (not rankable; see
 [`docs/HOSTED.md`](HOSTED.md)). You are encouraged to run your own copy of the game instead and to check it against the
-tournament manifest: `ssbu-arena manifest check tournament.json`. Send your zip to the organiser when it is ready.
+tournament manifest: `ssbu-arena manifest check runtime/tournament.json`. Send your zip to the organiser when it is ready.
 
 ## Training a network
 
