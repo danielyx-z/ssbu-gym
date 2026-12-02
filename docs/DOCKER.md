@@ -116,12 +116,11 @@ the compose file raises the match cap to 600 s and the job cap to 900 s. The vid
 (two more A presses). If you change the window size or use a much slower or faster machine, jobs may fail with "the game
 did not start"; change `SSBU_MENU_SPEED` (about menu fps / 60; the `speed:` lines in `game.log` give the fps).
 
-## Verified (2026-12-01, one machine)
+## Checked on one machine
 
 * `up --build -d` to a healthy `/healthz`: 6-8 s with the image built and the volumes seeded.
 * Real jobs through `submit --wait`: game start about 40-45 s; two 900-decision jobs in the same container (67 s and 77 s;
-  videos 19.5 s and 20.2 s, about 6 MB); the default match of two 9000-decision games (ended on stocks after 7419 and 5319
-  decisions, 293 s in all, not time-capped; video 61.1 s, 17.7 MB, 640x360 H.264 by `h264_nvenc`). Frames show the fight.
+  about 6 MB each); video 640x360 H.264 by `h264_nvenc`. Frames show the fight.
 * `docker kill` during a job, then start: the job is `failed` ("please submit again"), and the same zip runs again.
   `docker stop` ends with exit code 0.
 * Another uid (12345): two real jobs while a host tool was starting and `pkill`ing its own games; both completed. (The

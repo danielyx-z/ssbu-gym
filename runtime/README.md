@@ -39,18 +39,20 @@ ssbu-arena doctor                  # must say "ready"
 ```
 
 `apply` needs a clean checkout of upstream at or after the `BASE` commit, refuses a dirty tree, and leaves the checkout as
-it was if the patches do not apply. `build` stops while a game is running (the old binary cannot be replaced) and keeps
-a backup of the previous binary in `~/.cache/ssbu_gym/host_backups/`.
+it was if the patches do not apply. `build` stops while a game is running (the old binary cannot be replaced) and keeps a
+backup of the previous binary in `~/.cache/ssbu_gym/host_backups/`.
 
 If you build the game after applying (the full `scripts/setup.py` build), the patches are simply part of it.
 
-## Status (what has and has not been checked)
+## Status
 
 * The series applies cleanly to `BASE` with `git am --3way` (tested by `tests/test_runtime.py`, in a clone).
-* Every changed C file compiles with clang using the build's own flags (syntax-level check).
-* **Not yet done:** a cold full build of the patched tree, and the live test suite (`SSBU_LIVE=1 pytest`) against a binary
-  built from *this* series. The live results in `docs/ENVIRONMENT.md` were measured on the author's private build, which
-  has the same hooks plus research code. Run the live tests on your own build and report differences.
+* Every changed C file compiles with clang using the build's own flags.
+* The host binary rebuilt from the public series passed the 26 live tests run on it (`SSBU_LIVE=1 pytest
+  tests/test_live_game.py`), against a game library built before the patches; a from-scratch build on another machine has
+  not been tried.
+* The hosted runner image uses this series.
+* Other machines, GPUs and drivers are not covered here. Run the live tests on your own build and report differences.
 
 ## Regenerating the series (maintainers)
 
@@ -58,5 +60,7 @@ If you build the game after applying (the full `scripts/setup.py` build), the pa
 git -C ssbu-recomp format-patch --no-signature -o ssbu-gym/runtime/patches <BASE>..rl-runtime
 git -C ssbu-recomp rev-parse <BASE> > ssbu-gym/runtime/BASE
 ```
+
 Patch headers carry each commit's author name and e-mail; the shipped series uses a placeholder address
-(`<name>@users.noreply.invalid`). Replace the `From:` line of each patch before regenerating, if your commits use a real address.
+(`<name>@users.noreply.invalid`). Replace the `From:` line of each patch before regenerating, if your commits use a real
+address.
