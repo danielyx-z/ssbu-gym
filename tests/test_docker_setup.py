@@ -84,7 +84,7 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(command[0], "ssbu-arena")
         args = parser.parse_args(command[1:])
         self.assertTrue(args.allow_public)
-        self.assertEqual(args.window, "640x360")
+        self.assertEqual(args.window, "960x540")
 
 
 class MenuWalkTest(unittest.TestCase):

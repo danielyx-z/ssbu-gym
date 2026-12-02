@@ -82,7 +82,7 @@ class RecorderTest(unittest.TestCase):
         self.assertEqual((pair("-f"), pair("-video_size"), pair("-i")), ("x11grab", "1280x720", ":9+10,20"))
         self.assertEqual((pair("-pix_fmt"), pair("-movflags"), pair("-t"), pair("-c:v")),
                          ("yuv420p", "+faststart", "185", "libx264"))
-        self.assertEqual((pair("-preset"), pair("-crf")), ("veryfast", "32"))
+        self.assertEqual((pair("-preset"), pair("-crf")), ("veryfast", "30"))
         self.assertEqual(pair("-fs"), str(record.MAX_BYTES))
         self.assertTrue(a[-1].endswith("video.mp4.part"))           # renamed only when whole
 

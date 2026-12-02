@@ -26,11 +26,11 @@ MAX_SECONDS = 180                  # the whole of a full 3-minute game
 SAFETY_SECONDS = 5                 # ffmpeg's own hard stop (-t) is the limit plus this
 MAX_BYTES = 50 * 1024 * 1024       # ffmpeg stops writing there (-fs); a bigger file is discarded (60 s is a few MB)
 FALLBACK_REGION = (0, 0, 1280, 720)    # (x, y, width, height) when the window cannot be located
-# Small on purpose (the window is only 640x360): constant quality 32 under a 1.2 Mbit/s ceiling, about 5 MB a minute,
-# against 18 MB at quality 23 and 5 Mbit/s.  A full 3-minute game is ~15 MB and cannot run into MAX_BYTES.
-CAP = ["-maxrate", "1200k", "-bufsize", "2400k"]
-X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "32", *CAP]
-NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "32", "-b:v", "0", *CAP]
+# Smallish on purpose (the default window is 960x540): constant quality 30 under a 1.8 Mbit/s ceiling, at most ~13 MB
+# a minute.  A full 3-minute game is at most ~42 MB and cannot run into MAX_BYTES.
+CAP = ["-maxrate", "1800k", "-bufsize", "3600k"]
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "30", *CAP]
+NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "30", "-b:v", "0", *CAP]
 # --hd: 1280x720 at quality 24 under 3 Mbit/s: at most ~22 MB a minute, a full game ~70 MB (HD_MAX_BYTES)
 HD_MAX_BYTES = 100 * 1024 * 1024
 HD_CAP = ["-maxrate", "3M", "-bufsize", "6M"]

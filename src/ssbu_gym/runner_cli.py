@@ -53,7 +53,7 @@ def add_parsers(sub) -> None:
     u.add_argument("--opponent", help="the CPU to play against: cpu:<level 1-9>[:<character>], e.g. cpu:5:mario "
                                       "(default: the server's)")
     u.add_argument("--seconds", type=int, help="a shorter game: 5 to 180 seconds of game time (default: the full 3-minute game)")
-    u.add_argument("--hd", action="store_true", help="a 1280x720 video (about 25 MB a minute; the default is a small 640x360 one). Slower to make")
+    u.add_argument("--hd", action="store_true", help="a 1280x720 video (about 25 MB a minute; the default is a small 960x540 one). Slower to make")
     u.add_argument("--wait", dest="wait", action="store_true", default=True, help=argparse.SUPPRESS)
     u.add_argument("--no-wait", dest="wait", action="store_false",
                    help="just upload and print the job id (default: wait, then download result.json and video.mp4)")

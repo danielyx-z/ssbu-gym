@@ -59,14 +59,14 @@ services:
       SSBU_RUNNER_TRUSTED_PROXIES: 172.16.0.0/12,127.0.0.0/8
       SSBU_SAVE_BACKUP: /seed/system_data.bin   # restored before every launch; the menu walk needs the saved rulesets
       # The game presents into Xvfb in software, so the frame rate falls with the window size (measured on an RTX 3070:
-      # 640x360 ~86 fps in a fight, 960x540 ~61, 1280x720 ~43).  The menus run at ~150 fps at 640x360, and the menu
+      # 640x360 ~86 fps in a fight, 960x540 ~61, 1280x720 ~43).  The default window is 960x540.  The menus ran at ~150 fps at 640x360 (menu speed 2.5), and the menu
       # walk's button holds must match that: about menu fps / 60.  EXTRA_A: here the walk's "character select is up"
       # log line appears while the rules screen is still loading, so it needs two more A presses first.
-      SSBU_MENU_SPEED: ${SSBU_MENU_SPEED:-2.5}
+      SSBU_MENU_SPEED: ${SSBU_MENU_SPEED:-1.8}
       SSBU_MENU_EXTRA_A: ${SSBU_MENU_EXTRA_A:-2}
     command: >-
       ssbu-arena serve --allow-public --max-video-seconds 180 --max-spool-gb 5
-      --window ${SSBU_WINDOW:-640x360} --max-match-seconds 600 --job-timeout 900
+      --window ${SSBU_WINDOW:-960x540} --max-match-seconds 600 --job-timeout 900
       ${SSBU_SERVE_ARGS:-}
     volumes:
       - type: bind                              # play.sh, scripts/, deps/venv, the built game: read-only
@@ -110,7 +110,7 @@ services:
   #     prints a random https://....trycloudflare.com address (docker compose logs tunnel-quick | grep trycloudflare);
   #     it changes every start.  For a fixed name use a named tunnel (free Cloudflare account, a domain on Cloudflare):
   #       TUNNEL_TOKEN=... docker compose -f docker/docker-compose.yml --profile tunnel up -d
-  #     Cloudflare's terms limit big video through its CDN: the API and the 3-minute clips (about 15 MB) are small, but check them if you expect many.
+  #     Cloudflare's terms limit big video through its CDN: the API and the 3-minute clips (at most about 40 MB) are fairly small, but check them if you expect many.
   tunnel-quick:
     profiles: ["quick"]
     image: cloudflare/cloudflared:latest

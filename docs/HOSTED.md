@@ -24,7 +24,7 @@ to what it has (ultimately the address).
 ssbu-arena submit mybot                          # a folder is checked and packed; a zip is sent as is
 ssbu-arena submit mybot --opponent cpu:9:robot
 ssbu-arena submit mybot --seconds 30            # a shorter game: 5 to 180 seconds of game time
-ssbu-arena submit mybot --hd                    # a 1280x720 video (about 20 MB a minute, slower); default 640x360
+ssbu-arena submit mybot --hd                    # a 1280x720 video (about 20 MB a minute, slower); default 960x540
 ```
 
 That is all: the server defaults to the organiser's (`--server` or `SSBU_RUNNER_URL` change it), and `submit` waits for the
@@ -83,8 +83,7 @@ Upload 50 MB, declared unpacked size 200 MB, 5000 entries; 1 queued+running job 
 token file) and per computer, and 5 per network address, 20 in the queue, 20 submissions per author per hour, 10 failed
 tokens per minute per address, 64 open connections. Match: wall-clock cap 300 s (game start-up excluded: 150 s of its own;
 whole job hard cap 10 min; the Docker compose file uses 600 s and 15 min, because the game is slower in the container).
-Video: the whole game, up to 180 s (H.264, constant quality 32 under 1.2 Mbit/s, so about 5 MB a minute and 15 MB for a
-full game; at most 50 MB). Retention: finished jobs deleted after 48 h and, when the spool is over `--max-spool-gb`, oldest
+Video: the whole game, up to 180 s (H.264, constant quality 30 under 1.8 Mbit/s, at most about 13 MB a minute; at most 50 MB). Retention: finished jobs deleted after 48 h and, when the spool is over `--max-spool-gb`, oldest
 finished jobs first (never queued or running ones).
 
 ### The match cap
@@ -127,7 +126,7 @@ unless you ask:
    * A fixed address: a free Cloudflare account and a domain on it, a named tunnel pointing at `http://runner:8080`, then
      put `TUNNEL_TOKEN=...` in `docker/.env` (git-ignored), then
      `docker compose -f docker/docker-compose.yml --profile tunnel up -d`.
-   * Cloudflare's terms limit big video through its CDN. The API calls and the clips (about 5 MB a minute) are small, so
+   * Cloudflare's terms limit big video through its CDN. The API calls and the clips (at most about 13 MB a minute) are small, so
      this is fine for a tournament-sized group; read their current terms if you expect heavy use.
 2. **Caddy on your PC with your own domain** (a free DuckDNS name works): forward ports 80 and 443 on your router to this
    PC, point the name at your home address,
@@ -145,7 +144,7 @@ and your files.
 ## Optional: a VPS in front instead
 
 Only if you do not want your PC reachable even through a tunnel, or want a stable name without a Cloudflare account.
-Videos are small (640x360, about 5 MB a minute; the encoder is capped at 1.2 Mbit/s).
+Videos are small (960x540, at most about 13 MB a minute; the encoder is capped at 1.8 Mbit/s).
 
 ### VPS as the public front door
 

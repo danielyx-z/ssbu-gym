@@ -18,7 +18,7 @@ ssbu-arena pack mybot                        # mybot-0.1.0.zip, the file you sen
 ```
 
 `submit` options: `--opponent cpu:9:robot` (CPU level 1 to 9 and fighter), `--seconds 30` (a shorter game), `--hd` (a
-1280x720 video; the default is a small 640x360 one). Results land in `results/<bot>_v_<opponent>/`. A hosted run is a test,
+1280x720 video; the default is a small 960x540 one). Results land in `results/<bot>_v_<opponent>/`. A hosted run is a test,
 not a ranking. Details: [`docs/QUICKSTART.md`](docs/QUICKSTART.md), [`docs/HOSTED.md`](docs/HOSTED.md).
 
 ## Train on your own game
