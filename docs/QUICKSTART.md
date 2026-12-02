@@ -81,7 +81,7 @@ ssbu-arena run mybot --opponent other_bot.zip --episodes 6     # against another
 ```
 
 This needs the game built from **your own** dump and the runtime with the RL patches: see `docs/ENVIRONMENT.md`.
-No game? `ssbu-arena submit mybot --server http://host:8080 --token-file token --wait` sends the bot to the organiser's hosted runner
+No game? `ssbu-arena login` (once, with the token the organiser gave you) then `ssbu-arena submit mybot` sends the bot to the organiser's hosted runner
 and brings back `result.json` and a 60 s video. That is a **test service** (not rankable; see `docs/HOSTED.md`). You are encouraged to
 run your own copy of the game instead (`docs/ENVIRONMENT.md`, [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp)) and to
 check it against the tournament manifest: `ssbu-arena manifest check tournament.json`. Send your zip to the organiser when it is ready.

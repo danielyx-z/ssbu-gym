@@ -21,9 +21,74 @@ from ssbu_gym import participant
 EXIT_OK, EXIT_BAD_SUBMISSION, EXIT_BAD_SETUP, EXIT_INCOMPLETE = 0, 1, 2, 3
 MAX_DOWNLOAD = 150 << 20
 
+#: The organiser's hosted test service.  ``--server`` or ``SSBU_RUNNER_URL`` replaces it.
+DEFAULT_SERVER = "https://ssbu.yuxuanz.xyz"
+#: Where ``ssbu-arena login`` keeps your token, and the file names looked for in the current folder.
+TOKEN_HOME = os.path.join(os.path.expanduser("~"), ".config", "ssbu", "token")
+TOKEN_NAMES = ("token", "token.txt", ".ssbu_token")
+
 
 class ClientError(Exception):
     """Something to tell the user in one line (no traceback)."""
+
+
+def read_token_file(path: str) -> str | None:
+    """The first token of a file (one per line, blank lines and ``#`` comments ignored)."""
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                return line
+    return None
+
+
+def find_token(explicit: str | None = None, token_file: str | None = None, *, cwd: str | None = None,
+               keep_out: str | None = None, env=None) -> tuple[str | None, str]:
+    """(token, where it came from).  Order: ``--token``, ``--token-file``, ``SSBU_RUNNER_TOKEN``, a ``token`` / ``token.txt`` /
+    ``.ssbu_token`` file in the current folder, then ``~/.config/ssbu/token`` (written by ``ssbu-arena login``).  A file inside
+    ``keep_out`` (the folder being submitted) is skipped: it would be packed into the zip."""
+    env = os.environ if env is None else env
+    if explicit:
+        return explicit, "--token"
+    if token_file:
+        return read_token_file(token_file), token_file
+    if env.get("SSBU_RUNNER_TOKEN"):
+        return env["SSBU_RUNNER_TOKEN"], "SSBU_RUNNER_TOKEN"
+    inside = os.path.realpath(keep_out) + os.sep if keep_out and os.path.isdir(keep_out) else None
+    here = cwd or os.getcwd()
+    for path in [os.path.join(here, n) for n in TOKEN_NAMES] + [TOKEN_HOME]:
+        if os.path.isfile(path) and not (inside and (os.path.realpath(path) + os.sep).startswith(inside)):
+            try:
+                tok = read_token_file(path)
+            except OSError:
+                continue
+            if tok:
+                return tok, path
+    return None, ""
+
+
+def run_name(result: dict) -> str:
+    """``<bot>_v_<opponent>``, from a result: ``dk-rl-ppo-b1_v_cpu9-robot``, ``mybot_v_otherbot``."""
+    def clean(x: str) -> str:
+        x = "".join(c if c.isalnum() or c in "-." else "-" for c in str(x).replace(":", "")).strip("-.")
+        return x[:40] or "x"
+    comp = result.get("competitors") or {}
+    a = (comp.get("a") or {}).get("name") or "bot"
+    b = comp.get("b") or {}
+    spec = b.get("name") or b.get("spec") or "cpu"
+    if str(spec).startswith("cpu:"):
+        spec = str(spec)[4:].replace(":", "-")
+        spec = "cpu" + spec
+    return f"{clean(a)}_v_{clean(spec)}"
+
+
+def unique_dir(base: str) -> str:
+    """``base``, or ``base_2``, ``base_3`` ... : earlier results are never overwritten."""
+    path, n = base, 1
+    while os.path.exists(path):
+        n += 1
+        path = f"{base}_{n}"
+    return path
 
 
 def _connect(base: str, timeout: float) -> tuple:
@@ -202,9 +267,20 @@ def submit(target: str, server: str, token: str | None, *, wait_for: bool = Fals
         if view["status"] == "failed":
             say("\n" + view["message"])
             return EXIT_INCOMPLETE
-        directory = out or f"ssbu-job-{job[:8]}"
-        os.makedirs(directory, exist_ok=True)
-        result_path = download(server, job, token, "result.json", directory)
+        if out:
+            directory = out
+            os.makedirs(directory, exist_ok=True)
+            result_path = download(server, job, token, "result.json", directory)
+        else:                                   # name the folder after the match: results/<bot>_v_<opponent>
+            scratch = tempfile.mkdtemp(prefix="ssbu_result_")
+            try:
+                first = download(server, job, token, "result.json", scratch)
+                directory = unique_dir(os.path.join("results", run_name(json.load(open(first)))))
+                os.makedirs(directory)
+                result_path = os.path.join(directory, "result.json")
+                shutil.move(first, result_path)
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
         video = download(server, job, token, "video.mp4", directory) if view["video"] else None
         result = json.load(open(result_path))
         summarize(result, video, say)

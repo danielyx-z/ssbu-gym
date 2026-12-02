@@ -344,7 +344,7 @@ def main(argv=None) -> int:
     r.add_argument("--window", help="game window size, e.g. 1600x900")
     runner_cli.add_parsers(sub)
     a = ap.parse_args(argv)
-    if a.cmd in ("serve", "submit"):
+    if a.cmd in ("serve", "submit", "login", "token"):
         return runner_cli.dispatch(a)
     if a.cmd == "validate":
         rep = submission.validate(a.submission, a.decisions, sandbox=not a.no_sandbox)

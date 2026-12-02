@@ -15,9 +15,16 @@ are counted against. Treat it like a password; the host can revoke it by deletin
 ## Contestant
 
 ```bash
-export SSBU_RUNNER_URL=http://host:8080 SSBU_RUNNER_TOKEN=...     # or --server / --token-file
-ssbu-arena submit mybot --wait --out results/                    # a folder is checked and packed; a zip is sent as is
+ssbu-arena login                         # once: paste the token the organiser gave you (kept in ~/.config/ssbu/token)
+ssbu-arena submit mybot                  # a folder is checked and packed; a zip is sent as is
+ssbu-arena submit mybot --opponent cpu:9:robot
 ```
+
+Nothing else is needed: the server defaults to the organiser's (`--server` or `SSBU_RUNNER_URL` change it), the token is found
+by itself (`--token`, `--token-file`, `SSBU_RUNNER_TOKEN`, a `token` / `token.txt` / `.ssbu_token` file in the current folder, then
+`~/.config/ssbu/token`; a token file inside the bot's own folder is ignored so it is never packed), and `submit` waits for the match by default (`--no-wait`
+to only upload). Results go to `results/<bot>_v_<opponent>/` (`results/dk-rl-ppo-b1_v_cpu9-robot/`, with `result.json` and
+`video.mp4`; a second run gets `_2`); `--out DIR` picks a folder.
 
 `submit` runs `ssbu-arena check` locally first, so a broken bot never leaves your machine. With `--wait` it polls
 (backing off, 30 min client timeout by default), then downloads `result.json` and `video.mp4` and prints per-episode
@@ -28,8 +35,8 @@ error, 3 incomplete or time-capped. Sending the same zip twice (with the same op
 mybot --opponent other.zip` on your own machine). Pick its level and fighter per submission:
 
 ```bash
-ssbu-arena submit mybot --wait --opponent cpu:9            # level 9 Donkey Kong
-ssbu-arena submit mybot --wait --opponent cpu:5:mario      # level 5 Mario (any of rules.CHARACTERS)
+ssbu-arena submit mybot --opponent cpu:9            # level 9 Donkey Kong
+ssbu-arena submit mybot --opponent cpu:5:mario      # level 5 Mario (any of rules.CHARACTERS)
 ```
 
 `cpu:<level 1-9>[:<fighter>]`; the fighters are the 18 in `ssbu_gym.rules.CHARACTERS`. A bad level or name is refused with a 400
@@ -44,7 +51,7 @@ have the disk (5 GB spool by default).
 ## Host
 
 ```bash
-python3 -c 'import secrets; print(secrets.token_urlsafe(24))' >> tokens.txt     # one token per contestant
+ssbu-arena token new --file tokens.txt          # makes one token, appends it, prints it (one per contestant)
 ssbu-arena serve --spool /var/lib/ssbu-runner --host 127.0.0.1 --port 8080 \
     [--token-file tokens.txt --allow-public] [--opponent cpu:7 --episodes 2 --steps 9000] \
     [--max-match-seconds 300 --max-video-seconds 60 --max-spool-gb 5 --keep 48]
@@ -114,7 +121,7 @@ in front of it adds https. Two ways, both are optional services in `docker/docke
 
 Either way the compose file tells the runner to believe the `X-Forwarded-For` of the proxy (see below), so per-address limits see the
 real client. Give each contestant a token (one line each in your token file; restart the runner to load a new one). Tell them the
-address; they run `ssbu-arena submit mybot --server https://... --token-file token --wait`.
+address; they run `ssbu-arena login` once and then `ssbu-arena submit mybot`.
 
 Verified (2026-12-01, this machine): the quick tunnel in front of the real runner container and the real game: `/healthz`
 over https, 401 without a token, 429 after ten bad tokens with the runner logging the caller's real public address, then
