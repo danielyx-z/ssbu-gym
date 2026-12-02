@@ -3,7 +3,7 @@
 A submission is a **policy**: a small Python object that is shown the game state every decision and answers with controller
 input. The tournament runs it against the CPU or against another submission, on the same game, with the same rules.
 
-`examples/bot_dk_bc/` is a complete working submission (a recurrent network, numpy only). Read it next to this page.
+`example_submissions/bot_dk_bc/` is a complete working submission (a recurrent network, numpy only). Read it next to this page.
 
 ## 1. The format
 
@@ -214,7 +214,7 @@ Against another policy, either side is a policy or `duel.CPU(level)`:
 ```python
 with launch.Game(launch.DUEL_MATCH, speed=4) as game:      # two human fighters
     a = submission.load_policy("my_submission")
-    b = submission.load_policy("examples/bot_dk_bc")
+    b = submission.load_policy("example_submissions/bot_dk_bc")
     result = match.play_match(a, b, lambda players: game.make_duel(players),
                               episodes=4, seed=0)
 ```
@@ -224,7 +224,7 @@ on the clock) to `make_duel`; the tournament plays the full 5400.
 
 ## 9. Using the sample as a base
 
-`examples/bot_dk_bc/policy.py` shows the pieces most policies need:
+`example_submissions/bot_dk_bc/policy.py` shows the pieces most policies need:
 
 * building your own observation from `state["self"]` / `state["opponent"]` (the sample uses damage buckets and one extra
   memory feature, "up special already used", which it tracks itself because the state has no memory);

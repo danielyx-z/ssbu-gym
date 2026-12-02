@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN userdel -r ubuntu 2>/dev/null; useradd -m -u 1000 runner
 COPY --chown=runner pyproject.toml README.md /opt/ssbu-gym/
 COPY --chown=runner src /opt/ssbu-gym/src
-COPY --chown=runner examples /opt/ssbu-gym/examples
+COPY --chown=runner example_submissions /opt/ssbu-gym/example_submissions
 COPY --chown=runner runtime /opt/ssbu-gym/runtime
 RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -e /opt/ssbu-gym
 COPY docker/entrypoint.sh docker/init-volumes.sh /usr/local/bin/

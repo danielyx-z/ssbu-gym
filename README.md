@@ -111,8 +111,8 @@ purpose: with the real rule the game ends the fight itself and the reset between
 
 ## Examples and tools
 
-* `examples/bot_starter/`: a short hand-written bot. Copy it and edit.
-* `examples/bot_dk_bc/`: a behaviour-cloned recurrent policy (numpy only); a baseline to beat.
+* `example_submissions/bot_starter/`: a short hand-written bot. Copy it and edit.
+* `example_submissions/bot_dk_bc/`: a behaviour-cloned recurrent policy (numpy only); a baseline to beat.
 * `tools/train_loop.py`: a minimal `make_train_env` loop with random actions.
 * `tools/run_local.py <bot> [other bot]`: one game on the real game.
 * `tools/probe_objects.py <character>`: lists the projectile kinds a character makes.
@@ -123,7 +123,7 @@ purpose: with the real rule the game ends the fight itself and the reset between
 src/ssbu_gym/  env/ (Gymnasium env)  memory/ (state block)  input/ (reset, lockstep gate, pads)  launch.py  rules.py  duel.py  match.py
                submission.py participant.py (init/check/pack)  runner*.py server.py (hosted runner)  helpers.py  nn.py (numpy nets)
 runtime/       the patches that add the RL hooks to ssbu-recomp      docker/  the hosted runner image and compose file
-examples/       bot_starter, bot_dk_bc (submission folders)
+example_submissions/ bot_starter, bot_dk_bc (submission folders)
 tools/          run_local.py, train_loop.py, probe_objects.py, gen_*.py, docker_speed.py
 tests/          pure tests; live ones with SSBU_LIVE=1
 ```

@@ -99,7 +99,7 @@ class NnTest(unittest.TestCase):
         self.assertIn("net.0.weight", str(cm.exception))
 
     def test_gru_matches_the_sample_submissions_reference(self):
-        sys.path.insert(0, os.path.join(ROOT, "examples", "bot_dk_bc"))
+        sys.path.insert(0, os.path.join(ROOT, "example_submissions", "bot_dk_bc"))
         try:
             import importlib
             ref = importlib.import_module("policy")._gru_last_state

@@ -14,7 +14,7 @@ from ssbu_gym import duel, launch, match, rules, state_schema, submission
 
 LIVE = os.environ.get("SSBU_LIVE") == "1"
 SAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                      "examples", "bot_dk_bc")
+                      "example_submissions", "bot_dk_bc")
 
 
 class Scripted:

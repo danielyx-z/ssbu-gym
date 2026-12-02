@@ -116,7 +116,7 @@ nn.export(model, "mybot/weights.npz", obs_mean=obs_mean, obs_std=obs_std)
 `nn.export` imports torch only there; it saves float tensors as float32 and any extra arrays under their names.
 `ssbu-arena init mybot --template net` makes a `policy.py` that loads `weights.npz` (`out = nn.mlp(w, "net", (obs - mean) / std)`;
 12 button logits, 2 stick, 2 c-stick). `ssbu_gym.nn` has `mlp`, `gru_step`, `gru_last`, `softmax` and `categorical`; they
-follow torch's `nn.Linear`/`nn.Sequential`/`nn.GRU` closely. `examples/bot_dk_bc/policy.py` is a complete recurrent example.
+follow torch's `nn.Linear`/`nn.Sequential`/`nn.GRU` closely. `example_submissions/bot_dk_bc/policy.py` is a complete recurrent example.
 
 Then:
 

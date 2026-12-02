@@ -601,9 +601,24 @@ class Service:
         def make(players):
             if holder["game"] is None:                     # restarted after an infrastructure error
                 start_game()
-            return holder["game"].make_duel(players, max_steps=steps)
+            d = holder["game"].make_duel(players, max_steps=steps)
+            if recorder is not None and not rec["on"] and not rec["tried"]:
+                reset = d.reset
+
+                def first_reset(*a, **k):                   # the video starts at the first decision, not at the menu or the reset
+                    out = reset(*a, **k)
+                    d.reset = reset
+                    if not rec["tried"]:
+                        rec["tried"] = True
+                        ctx.track(recorder.abort)
+                        rec["on"] = _recorder_call(recorder.start, False)
+                        rec["t0"] = self.clock()
+                    return out
+                d.reset = first_reset
+            return d
 
         infra_errors: list = []
+        rec = {"on": False, "tried": False, "t0": 0.0}
 
         def infra(exc):
             infra_errors.append(f"{type(exc).__name__}: {exc}")
@@ -612,27 +627,22 @@ class Service:
 
         recorder = be.make_recorder(self.path(job.id, "video.mp4")) if cfg.record_video else None
         video = record.RecordResult(False, "video recording is switched off")
-        recording = False
-        t0 = rec_t0 = self.clock()
+        t0 = self.clock()
         try:
             start_game()
-            if recorder is not None:                       # from the first episode, not the menu walk
-                ctx.track(recorder.abort)
-                recording = _recorder_call(recorder.start, False)
-                rec_t0 = self.clock()
-                if not recording:
-                    video = record.RecordResult(False, getattr(recorder, "reason", "") or "the recorder failed")
             deadline = self.clock() + cfg.max_match_seconds
             res = match.play_match(policy, duel.CPU(level), make, episodes=cfg.episodes, seed=cfg.seed,
                                    on_infra_error=infra, deadline=deadline, clock=self.clock)
         finally:
-            if recording:
+            if rec["on"]:
                 video = _recorder_call(recorder.stop, record.RecordResult(False, "the recorder failed"))
+            elif recorder is not None:
+                video = record.RecordResult(False, getattr(recorder, "reason", "") or "the recorder failed")
             stop_game()
             policy.close()
         scored = [e for e in res.episodes if not e.void]
         if video.ok and scored:                            # stretch the video to real time
-            factor = sum(e.steps for e in scored) / rules.DECISIONS_PER_SECOND / max(self.clock() - rec_t0, 1e-6)
+            factor = sum(e.steps for e in scored) / rules.DECISIONS_PER_SECOND / max(self.clock() - rec["t0"], 1e-6)
             if _recorder_call(lambda: recorder.retime(factor), False):
                 video.seconds = round(video.seconds * factor, 1)
         if not scored:

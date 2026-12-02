@@ -47,7 +47,7 @@ How the pieces fit and how to play a policy on a live game. There is no simulato
 from ssbu_gym import duel, launch, submission
 
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus, fight is on
-    policy = submission.load_policy("examples/bot_dk_bc")
+    policy = submission.load_policy("example_submissions/bot_dk_bc")
     d = game.make_duel((policy, duel.CPU(7)))           # one game: 3 stocks, 3 minutes
     d.reset(seed=0)
     while True:

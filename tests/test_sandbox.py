@@ -13,7 +13,7 @@ import numpy as np
 from ssbu_gym import sandbox, submission
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SAMPLE = os.path.join(ROOT, "examples", "bot_dk_bc")
+SAMPLE = os.path.join(ROOT, "example_submissions", "bot_dk_bc")
 OK, WHY = sandbox.available()
 
 HEAD = '''

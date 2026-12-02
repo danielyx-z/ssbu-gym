@@ -265,7 +265,7 @@ class SandboxLimitsTest(unittest.TestCase):
         self.assertIn("malformed", str(cm.exception))
 
     def test_the_sample_submission_still_runs_in_the_sandbox(self):
-        sample = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples", "bot_dk_bc")
+        sample = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "example_submissions", "bot_dk_bc")
         rep = submission.validate(sample, decisions=30, sandbox=True)
         self.assertTrue(rep.ok, rep.errors)
 

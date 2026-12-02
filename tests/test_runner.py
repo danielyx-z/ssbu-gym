@@ -20,7 +20,7 @@ from unittest import mock
 from ssbu_gym import arena, duel as duel_mod, participant, record, runner, runner_client, sandbox, server, submission
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STARTER = os.path.join(ROOT, "examples", "bot_starter")
+STARTER = os.path.join(ROOT, "example_submissions", "bot_starter")
 OK, WHY = sandbox.available()
 NEEDS_SANDBOX = unittest.skipUnless(OK, f"sandbox unavailable: {WHY}")
 GOOD = {"format": "ssbu-submission-v1", "name": "t", "version": "1", "entry": "policy:Policy"}
