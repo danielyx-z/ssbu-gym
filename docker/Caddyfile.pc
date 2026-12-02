@@ -1,0 +1,15 @@
+# Caddy running next to the runner in the same compose project (docker-compose.yml, profile "caddy").
+# The runner is reached by its service name; the compose file tells the runner to believe the X-Forwarded-For Caddy sets.
+{$SSBU_DOMAIN} {
+	request_body {
+		max_size 50MiB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy runner:8080
+	log {
+		output stderr
+	}
+}

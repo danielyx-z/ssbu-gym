@@ -86,23 +86,43 @@ A failed or missing video never fails the job.
 * Not protected: a contestant with a valid token can still use the queue (one job at a time); the game is shared with
   whatever else holds `/tmp/ssbu_game.lock` (the worker waits for it and reports "queued (waiting for the game)").
 
-## Serving videos from your own machine
+## Putting it on the internet from your own PC (no VPS)
 
-The server speaks **plain HTTP**; TLS has to come from whatever sits in front of it. Videos are small: measured in the
-Docker setup (640x360), 5.5 MB for a 20 s video and 18 MB for 60 s; the encoder is capped at 5 Mbit/s (about 38 MB per
-minute at worst). Options:
+The runner runs in Docker on your PC (`docs/DOCKER.md`) and listens on `127.0.0.1:8080` only. It speaks plain HTTP; something
+in front of it adds https. Two ways, both are optional services in `docker/docker-compose.yml` that are off unless you ask:
 
-* **A small VPS as reverse proxy** over an outbound tunnel (recommended, below): no port opened at home, home address
-  hidden.
-* **Direct, with Caddy and a domain**: `docker/Caddyfile.example` on the same machine with `127.0.0.1:8080` as the
-  upstream; needs forwarded ports 80/443 and a reachable address.
-* **Tailscale**: only people on your tailnet (or shared nodes) can reach it; fine for a small group, not for the public.
+1. **Cloudflare tunnel (recommended, no router changes).** The PC dials out to Cloudflare; no port is opened, your home address
+   stays hidden, https comes with it.
+   * Try it, no account: `docker compose -f docker/docker-compose.yml --profile quick up -d`, then
+     `docker compose -f docker/docker-compose.yml --profile quick logs tunnel-quick | grep trycloudflare` prints a random
+     `https://....trycloudflare.com` address (new at every start; fine for an evening).
+   * A fixed address: a free Cloudflare account and a domain on it, a named tunnel pointing at `http://runner:8080`, then
+     `TUNNEL_TOKEN=... docker compose -f docker/docker-compose.yml --profile tunnel up -d`.
+   * Cloudflare's terms limit big video through its CDN. The API calls and the 60 s clips (5 to 18 MB) are small, so this is
+     fine for a tournament-sized group; read their current terms if you expect heavy use.
+2. **Caddy on your PC with your own domain** (a free DuckDNS name works): forward ports 80 and 443 on your router to this PC, point
+   the name at your home address, `SSBU_DOMAIN=bots.example.org docker compose -f docker/docker-compose.yml --profile caddy up -d`.
+   Caddy gets the certificate itself (`docker/Caddyfile.pc`). This publishes your home address and two ports.
 
-Cloudflare's free CDN/Tunnel terms restrict serving video; read their current terms before routing the videos through it.
+Either way the compose file tells the runner to believe the `X-Forwarded-For` of the proxy (see below), so per-address limits see the
+real client. Give each contestant a token (one line each in your token file; restart the runner to load a new one). Tell them the
+address; they run `ssbu-arena submit mybot --server https://... --token-file token --wait`.
 
-## Recommended deployment: Docker at home + a VPS as the public front door
+Verified (2026-12-01, this machine): the quick tunnel in front of the real runner container and the real game: `/healthz`
+over https, 401 without a token, 429 after ten bad tokens with the runner logging the caller's real public address, then
+`ssbu-arena submit examples/starter --opponent cpu:3:pikachu --wait` through the public address returned `result.json` and a
+5 MB video. Not verified: the named tunnel and Caddy with a real domain (they need your account / domain), running for days.
 
-**The VPS and tunnel part is untested**: no VPS, tunnel, domain or account was set up. See "verified" below.
+Only the machine is exposed: nothing secret should live on it (see the threat model), and the PC has to be on and the stack
+up while contestants submit. Docker's own per-container isolation plus the bot sandbox are the layers between a submission and
+your files.
+
+## Optional: a VPS in front instead
+
+Only if you do not want your PC reachable even through a tunnel, or want a stable name without a Cloudflare account.
+Videos are small (640x360: 5.5 MB for 20 s, 18 MB for 60 s; the encoder is capped at 5 Mbit/s).
+
+### VPS as the public front door (untested: no VPS was set up)
 
 ```
 contestant --HTTPS--> VPS: Caddy :443 --> VPS 127.0.0.1:18080 ==SSH tunnel (opened from home)==> home 127.0.0.1:8080 (container)

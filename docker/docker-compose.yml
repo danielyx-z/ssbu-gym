@@ -48,7 +48,6 @@ services:
     shm_size: 256m
     mem_limit: ${SSBU_MEM_LIMIT:-12g}           # the game alone takes about 8 GB
     oom_score_adj: 500                          # if the machine runs out of memory, the runner goes first
-    network_mode: bridge
     ports: ["127.0.0.1:${SSBU_PORT:-8080}:8080"]  # localhost only; put a TLS proxy / tunnel in front
     gpus: all                                   # NVIDIA container toolkit; the game renders with Vulkan
     environment:
@@ -110,7 +109,54 @@ services:
       timeout: 10s
       start_period: 10s
 
+  # ---- reaching the runner from the internet, from this same PC (no VPS).  Pick ONE; both are off unless asked for:
+  #
+  # (a) a Cloudflare tunnel: your PC dials out, nothing is opened on your router, you get https.
+  #       docker compose -f docker/docker-compose.yml --profile quick up -d
+  #     prints a random https://....trycloudflare.com address (docker compose logs tunnel-quick | grep trycloudflare);
+  #     it changes every start.  For a fixed name use a named tunnel (free Cloudflare account, a domain on Cloudflare):
+  #       TUNNEL_TOKEN=... docker compose -f docker/docker-compose.yml --profile tunnel up -d
+  #     Cloudflare's terms limit big video through its CDN: the API and 60 s clips are small, but check them if you expect many.
+  tunnel-quick:
+    profiles: ["quick"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--url", "http://runner:8080"]
+    depends_on: [runner]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  tunnel:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on: [runner]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  #
+  # (b) Caddy with your own domain (a free DuckDNS name works): it gets the https certificate itself.  Forward ports 80 and
+  #     443 on your router to this PC, and point the name at your home address.
+  #       SSBU_DOMAIN=bots.example.org docker compose -f docker/docker-compose.yml --profile caddy up -d
+  #     This exposes your home address and opens two ports on your router; the tunnel does neither.
+  caddy:
+    profiles: ["caddy"]
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SSBU_DOMAIN: ${SSBU_DOMAIN:-localhost}   # set it to the name that points at this PC
+    volumes:
+      - ./Caddyfile.pc:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [runner]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+
 volumes:
+  caddy_data:
   runner_spool:
   runner_home:
   runner_cache:
