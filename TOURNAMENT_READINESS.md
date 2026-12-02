@@ -308,3 +308,41 @@ public patch series has not been run.
   hosted results are samples, not rankings; `docs/HOSTED.md` says so.
 * The hosted defaults (2 games of 3 stocks / 5 minutes, about 100 to 120 s each, one match at a time, queue 20) are kept: fine for a
   burst, idle otherwise.
+
+### 2026-12-01 (night, later): the CPU opponent, a real attempt
+
+What the game's CPU is (found from the exported `app::ai_*` symbols): a **Lua script per fighter** (`ai_system::change_mode`,
+`set_update_count`, `ai_random`...) running in one `lua_State`; its C++ object (`*(lua_State - 8)`: mode at +0xc64, update count at +0x2fc,
+input history at +0x10..+0x100, frame counters at +0xc78..) is a plain object at a fixed address, and both live in the game's single
+703 MB heap. Experiments, all on the real game, all kept opt-in or reverted:
+* Restoring that C++ object and each fighter's controller input struct from a clean snapshot at every reset (bit 6, research, off by
+  default): restores 30 to 50 words per reset; the CPU's first decisions still differ between resets (first difference at frame 0
+  to 8). So the decisive state is in the Lua heap.
+* `SSBU_RL_MODE=2` (the game's end-match path, then rematch) to rebuild the fighters and the AI: the game never reaches its result mode,
+  nothing is rebuilt. Reverted.
+* Park the game at the first fight's ready-go edge, before the AI exists (the AI is created about 5 frames later), and let the client's
+  first reset adopt that fight (`SSBU_RL_FIRST_PARK=1`, runtime + `Game._first_parked`): this works mechanically and the first fight of
+  two launches played identically against the level-7 CPU for 600 steps (the first time ever), but across 8 fresh launches there were
+  three to four distinct behaviours (5 of 8 alike in one batch, 2 of 8 in another).
+* The guest's `time()` / `clock()` followed the host (a Lua script that seeds from them would differ per launch) and `rand()` was one
+  global generator: both now follow the frame clock / the episode seed (bit 7, default on; unmeasured on its own).
+* ASLR off for the game (`setarch -R`): the heap base became stable but the AI and Lua state still land at different offsets in each
+  launch (the game's loading threads allocate in a timing-dependent order); no improvement (4 variants in 8 launches). Reverted.
+* An RNG probe (`SSBU_RL_RNGPROBE=1`: every generator-table entry's draw counter every 100 frames) showed a second racing consumer:
+  entry 7 had 4 draws by frame 200 in launches that matched each other and 5 in the others. Re-seeding every entry each frame (bit 8)
+  made 6 of 6 fresh launches identical for 900 decisions in one run, but 5-launch traces afterwards were no better than with entry 1
+  alone (two or three behaviours again), so it stays opt-in. The remaining launch-level variable is bimodal (two groups of four in 8
+  first fights; the CPU's first pose is at x = -36.0 or -33.06 in the same status), is not the match set-up seed (`SSBU_FIXED_SEED`
+  gave no improvement), not the pid, not the poll frame of the ready-go edge, not the heap offsets, and I did not find it.
+Conclusion: the CPU's choices depend on address- and hash-order-dependent Lua state that differs per launch, plus at least one more
+launch-level binary variable. Making it reproducible
+needs either a deterministic guest allocator (single-threaded loading) or a Lua-heap snapshot, both beyond this round. Hosted results
+against the CPU stay samples (as documented). Policy-vs-policy is unaffected.
+
+* Last CPU experiment: waiting 30 s with the first fight parked (to let loader threads finish) gave 4 or 5 different first poses in 8
+  launches, worse than not waiting (the parked fighters are not frozen by everything, e.g. the CPU already moves). Dropped.
+  Final state: policy vs policy is reproducible inside a launch and in most launches (see above); the CPU opponent is not, and the
+  hosted runner documents its results as samples. The default `SSBU_RL_DETERMINISTIC_RESET` stays 63; `SSBU_RL_FIRST_PARK`,
+  bits 6, 7, 8 and the RNG probe are research switches, off by default. Final regression on that build: rules 5/5 + 5/5, live pytest
+  25 passed + 1 flaky assertion (an idle fighter hit by the CPU within 15 decisions; the test now allows that), soak PASS (200 episodes,
+  no fd growth).

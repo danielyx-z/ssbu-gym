@@ -452,7 +452,13 @@ class Game:
                     last = "the state block never appeared"
                     continue
                 if self.walk(menu_timeout):
-                    bad = self._dead_pads()
+                    if self._first_parked():
+                        bad = ""
+                        for pad in (0, 1):                  # the menu walk's last presses must not reach the first game
+                            self.pads.neutral(pad, connected=(pad == 0 or "p2=human" in self.match))
+                        self.pads.write()
+                    else:
+                        bad = self._dead_pads()
                     wrong = wrong_match(self.match, self._log_text())
                     if not bad and not wrong:
                         return self
@@ -470,6 +476,12 @@ class Game:
             self.log(f"attempt {n} failed: {last}")
         self.stop()
         raise LaunchError(f"could not start a fight after {attempts} attempts: {last}")
+
+    def _first_parked(self) -> bool:
+        """With ``SSBU_RL_FIRST_PARK`` the runtime holds the first fight at its ready-go edge until the first reset: nothing moves
+        yet, so the pad check cannot run (a dead pad then shows up in the first game)."""
+        return (str(self.extra_env.get("SSBU_RL_FIRST_PARK", "0")) not in ("", "0")
+                and "first fight parked at the ready-go edge" in self._log_text())
 
     def _dead_pads(self) -> str:
         """Push each human pad towards the stage centre for a moment: '' if every fighter moved, else

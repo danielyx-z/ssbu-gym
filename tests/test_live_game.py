@@ -72,8 +72,11 @@ class SoloLiveTest(unittest.TestCase):
         d = self.duel(Scripted())
         d.reset(seed=1)
         x0 = d.env.last_snapshot.fighters[0]["x"]
+        dmg0 = d.env.last_snapshot.fighters[0]["damage"]
         run(d, 15)
-        self.assertLess(abs(d.env.last_snapshot.fighters[0]["x"] - x0), 1.0)
+        me = d.env.last_snapshot.fighters[0]
+        if me["damage"] == dmg0:                 # the level-7 CPU may hit an idle fighter within half a second: only then it moves
+            self.assertLess(abs(me["x"] - x0), 1.0)
 
     def test_the_cpu_plays_by_itself(self):
         d = self.duel(Scripted())

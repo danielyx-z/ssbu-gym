@@ -28,7 +28,8 @@ def main():
     ap.add_argument("--games", type=int, default=4)
     ap.add_argument("--steps", type=int, default=600)
     a = ap.parse_args()
-    game = launch.Game(launch.DUEL_MATCH, speed=4, log_dir=a.out + ".game")
+    import json, os
+    game = launch.Game(launch.DUEL_MATCH, speed=4, log_dir=a.out + ".game", extra_env=json.loads(os.environ.get("TRACE_EXTRA_ENV", "{}")))
     game.start()
     games = []
     try:
