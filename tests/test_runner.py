@@ -875,6 +875,27 @@ class HttpTest(unittest.TestCase):
         status, _, body = self.post(a, **{"X-Content-SHA256": hashlib.sha256(a).hexdigest()})   # same bytes
         self.assertEqual((status, json.loads(body)["job"], json.loads(body)["duplicate"]), (200, first["job"], True))
 
+    def test_authors_on_one_address_are_told_apart_and_the_same_author_waits(self):
+        self.up()                                                   # no tokens: identity is the author the client sends
+        zips = [policy_zip(f"x={i}", version=str(i)) for i in range(8)]
+        ada = {"X-Author": "Ada", "X-Linkedin": "https://www.linkedin.com/in/ada"}
+        self.assertEqual(self.post(zips[0], **ada)[0], 202)
+        status, _, body = self.post(zips[1], **{"X-Author": " ada ", "X-Linkedin": ada["X-Linkedin"].upper()})
+        self.assertEqual(status, 429)                               # same author, spelling and case aside: one at a time
+        self.assertIn("already have a job", json.loads(body)["error"])
+        self.assertEqual(self.post(zips[1], **{"X-Author": "Ada", "X-Linkedin": "https://www.linkedin.com/in/other"})[0], 202)
+        self.assertEqual(self.post(zips[2], **{"X-Author": "%E5%BC%A0%E4%B8%89"})[0], 202)      # a non-ASCII author, percent-encoded
+        for i, name in enumerate(("Bo", "Cy"), 3):
+            self.assertEqual(self.post(zips[i], **{"X-Author": name})[0], 202)
+        status, _, body = self.post(zips[5], **{"X-Author": "Di"})   # five from one network: the backstop
+        self.assertEqual(status, 429)
+        self.assertIn("your network", json.loads(body)["error"])
+
+    def test_no_author_falls_back_to_the_address(self):
+        self.up()
+        self.assertEqual(self.post(policy_zip("x=1", version="1"))[0], 202)
+        self.assertEqual(self.post(policy_zip("x=2", version="2"))[0], 429)
+
     def test_too_many_connections_are_dropped_not_queued(self):
         self.up(server_kw={"max_connections": 2, "socket_timeout": 5.0})
         held = [socket.create_connection(("127.0.0.1", self.port)) for _ in range(2)]

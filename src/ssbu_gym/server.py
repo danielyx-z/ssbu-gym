@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import urllib.parse
 import secrets
 import socket
 import threading
@@ -61,6 +62,17 @@ def check_bind(host: str, allow_public: bool, tokens: list) -> None:
     if not allow_public:
         raise RunnerError(f"refusing to listen on {host}: a public address needs --allow-public "
                           "(or keep 127.0.0.1 and put a TLS proxy in front)")
+
+
+def author_identity(author: str | None, linkedin: str | None = None) -> str | None:
+    """``a:<hash>`` of the normalised author (+ LinkedIn address), or None when no usable author was given."""
+    def clean(v):
+        v = urllib.parse.unquote(v or "")[:300]
+        return " ".join(v.split()).casefold() if v.isprintable() else ""
+    name = clean(author)
+    if not name or len(name) > 100:
+        return None
+    return "a:" + hashlib.sha256(f"{name}|{clean(linkedin)}".encode()).hexdigest()[:16]
 
 
 def parse_range(header: str | None, size: int):
@@ -186,10 +198,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- auth ------------------------------------------------------------------------------------
     def _client(self) -> str | None:
-        """The caller's identity (token hash or address), or None after answering 401/429."""
+        """The caller's identity, or None after answering 401/429.  With a token file: the token's hash.  Without: the
+        ``X-Author`` / ``X-Linkedin`` the client sends (percent-encoded; from submission.json), so people behind one address
+        (a school's wifi) are told apart; with neither, the address."""
         tokens = self.server.tokens
         if not tokens:
-            return "ip:" + self.peer()
+            return author_identity(self.headers.get("X-Author"), self.headers.get("X-Linkedin")) or "ip:" + self.peer()
         auth = self.headers.get("Authorization", "")
         given = auth[7:].strip().encode() if auth[:7].lower() == "bearer " else b""
         match = None
@@ -217,9 +231,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, svc.health())
         if not (1 < len(parts) < 4 and parts[0] == "jobs"):
             return self._error(404, "not found")
-        client = self._client()
-        if client is None:
-            return
+        client = None                                      # open runner: the unguessable job id is the capability
+        if self.server.tokens:                             # a token-locked runner: only the token that made the job
+            client = self._client()
+            if client is None:
+                return
         job = svc.get(parts[1], client)
         if job is None:
             return self._error(404, "not found")
@@ -324,11 +340,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, str(exc), close=True)
         tmp = os.path.join(svc.incoming, secrets.token_hex(16))
         try:
-            with svc.uploading(client, hint, opponent) as dup:
+            with svc.uploading(client, hint, opponent, self.peer()) as dup:
                 if dup is not None:                        # same bytes already known: nothing to read
                     return self._accepted(dup, False, close=True)
                 sha = self._receive(tmp, length)
-                job, created = svc.submit(client, tmp, sha, length, opponent)
+                job, created = svc.submit(client, tmp, sha, length, opponent, self.peer())
                 return self._accepted(job, created)
         except Rejected as exc:
             self._error(exc.code, exc.message, {"Retry-After": "30"} if exc.code == 429 else None, close=True)

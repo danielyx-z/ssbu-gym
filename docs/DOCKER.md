@@ -116,7 +116,7 @@ the compose file raises the match cap to 600 s and the job cap to 900 s. The vid
 (two more A presses). If you change the window size or use a much slower or faster machine, jobs may fail with "the game
 did not start"; change `SSBU_MENU_SPEED` (about menu fps / 60; the `speed:` lines in `game.log` give the fps).
 
-## Verified (2026-12-01, one machine), with `tools/docker_live/run.sh`
+## Verified (2026-12-01, one machine)
 
 * `up --build -d` to a healthy `/healthz`: 6-8 s with the image built and the volumes seeded.
 * Real jobs through `submit --wait`: game start about 40-45 s; two 900-decision jobs in the same container (67 s and 77 s;
@@ -131,5 +131,4 @@ did not start"; change `SSBU_MENU_SPEED` (about menu fps / 60; the `speed:` line
 **Not verified:** a cold seed on another machine, a host reboot, running for days, many queued jobs, other GPUs, drivers
 or CPUs, the start-up timeout against a hung game, a run without a host game beside it.
 
-`tools/docker_live/run.sh` repeats the test in its own compose project (`ssbu-test-compose`);
 `tools/docker_live/speed.py` measures decisions per second inside the container.

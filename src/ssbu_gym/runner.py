@@ -83,6 +83,7 @@ class Config:
     lock_poll: float = 2.0
     max_queue: int = 20                     # queued + running jobs, all clients
     per_client_active: int = 1
+    per_ip_active: int = 5                  # backstop for one network (a school) whose users give different authors
     per_client_per_hour: int = 20
     decisions: int = 100                    # synthetic decisions the check runs
     window: tuple | None = None             # game window size (w, h)
@@ -94,7 +95,7 @@ class Config:
         self.spool = os.path.abspath(os.path.expanduser(self.spool))
         if not CPU_SPEC.fullmatch(self.opponent):
             raise RunnerError(f"--opponent {self.opponent!r}: use cpu:<level 1-9> or cpu:<level>:<character>")
-        for name in ("episodes", "steps", "max_queue", "per_client_active", "per_client_per_hour"):
+        for name in ("episodes", "steps", "max_queue", "per_client_active", "per_ip_active", "per_client_per_hour"):
             if int(getattr(self, name)) < 1:
                 raise RunnerError(f"{name} must be at least 1")
         for name in ("max_match_seconds", "startup_timeout", "job_timeout", "max_upload_bytes",
@@ -106,7 +107,7 @@ class Config:
 @dataclass
 class Job:
     id: str
-    client: str                              # a hash of the token, or "ip:<address>"; never the token
+    client: str                              # who: "a:<hash of author+linkedin>", a token hash, or "ip:<address>"; never a token
     sha256: str
     size: int
     created: float
@@ -116,6 +117,7 @@ class Job:
     finished: float | None = None
     has_result: bool = False
     has_video: bool = False
+    ip: str = ""                             # the caller's network address (for the per-network backstop)
     opponent: str = ""                       # "cpu:<level>[:<character>]" asked for at submit; "" = the server's default
 
 
@@ -283,6 +285,7 @@ class Service:
         self._queue: list[str] = []                        # ids waiting for the worker, oldest first
         self._current: str | None = None
         self._uploads: dict[str, int] = {}
+        self._uploads_ip: dict[str, int] = {}
         self._auth_failures: dict[str, list] = {}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -356,12 +359,14 @@ class Service:
                 return j
         return None
 
-    def _check_limits(self, client: str, mine: int) -> None:
+    def _check_limits(self, client: str, mine: int, ip: str = "") -> None:
         active = self._active(client)
         if len(active) + self._uploads.get(client, 0) - mine >= self.cfg.per_client_active:
             raise Rejected(429, "you already have a job queued or running"
                                 + (f" (job {active[0].id})" if active else "")
                                 + f": wait for it to finish (at most {self.cfg.per_client_active} at a time)")
+        if ip and sum(1 for j in self._active() if j.ip == ip) + self._uploads_ip.get(ip, 0) - mine >= self.cfg.per_ip_active:
+            raise Rejected(429, f"too many jobs from your network (at most {self.cfg.per_ip_active} at a time)")
         if len(self._active()) + sum(self._uploads.values()) - mine >= self.cfg.max_queue:
             raise Rejected(429, f"the queue is full ({self.cfg.max_queue} jobs): try again later")
         hour = self.wall() - 3600
@@ -369,22 +374,24 @@ class Service:
             raise Rejected(429, f"at most {self.cfg.per_client_per_hour} submissions per hour")
 
     @contextlib.contextmanager
-    def uploading(self, client: str, sha_hint: str | None = None, opponent: str = ""):
+    def uploading(self, client: str, sha_hint: str | None = None, opponent: str = "", ip: str = ""):
         """Reserve a slot before the body is read.  Yields the existing job when ``sha_hint`` names a
         duplicate (then there is nothing to read); raises ``Rejected(429)`` when over a limit."""
         with self._lock:
             dup = self._duplicate(client, sha_hint, opponent) if sha_hint else None
             if dup is None:
-                self._check_limits(client, 0)
+                self._check_limits(client, 0, ip)
                 self._uploads[client] = self._uploads.get(client, 0) + 1
+                self._uploads_ip[ip] = self._uploads_ip.get(ip, 0) + 1
         try:
             yield dup
         finally:
             if dup is None:
                 with self._lock:
                     self._uploads[client] -= 1
+                    self._uploads_ip[ip] -= 1
 
-    def submit(self, client: str, tmp_path: str, sha256: str, size: int, opponent: str = "") -> tuple:
+    def submit(self, client: str, tmp_path: str, sha256: str, size: int, opponent: str = "", ip: str = "") -> tuple:
         """Queue an uploaded file (inside an ``uploading`` block).  Returns ``(job, created)``; the file
         is moved into the job on success and is the caller's to delete otherwise."""
         why = check_zip(tmp_path)
@@ -394,9 +401,9 @@ class Service:
             dup = self._duplicate(client, sha256, opponent)
             if dup is not None:
                 return dup, False
-            self._check_limits(client, 1)
+            self._check_limits(client, 1, ip)
             job = Job(id=secrets.token_urlsafe(16), client=client, sha256=sha256, size=size, created=self.wall(),
-                      opponent=opponent)
+                      opponent=opponent, ip=ip)
             os.makedirs(os.path.dirname(self.path(job.id, "job.json")), mode=0o700)
             os.replace(tmp_path, self.path(job.id, "submission.zip"))
             self._jobs[job.id] = job
@@ -417,13 +424,13 @@ class Service:
             return len(hits) > 10
 
     # -- reading ---------------------------------------------------------------------------------
-    def get(self, job_id: str, client: str) -> Job | None:
-        """The job if the id is well formed, exists and belongs to ``client``; else None (a 404)."""
+    def get(self, job_id: str, client: str | None) -> Job | None:
+        """The job if the id is well formed, exists and belongs to ``client`` (any, if ``None``); else None (a 404)."""
         if not JOB_ID.fullmatch(job_id or ""):
             return None
         with self._lock:
             job = self._jobs.get(job_id)
-            return job if job is not None and job.client == client else None
+            return job if job is not None and (client is None or job.client == client) else None
 
     def view(self, job: Job) -> dict:
         with self._lock:

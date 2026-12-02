@@ -12,7 +12,6 @@ import numpy as np
 from ssbu_gym import arena, duel, launch, manifest, match, rules, state_schema, submission
 from ssbu_gym.env import gym_env as ge
 from ssbu_gym.memory.status_kinds import KO_KINDS
-from ssbu_gym.utils import match_config
 
 KO = min(KO_KINDS)
 
@@ -101,8 +100,7 @@ class RulesTest(unittest.TestCase):
         for m in (launch.SOLO_MATCH, launch.DUEL_MATCH, launch.solo_match(3, "donkey", "mario"), launch.duel_match()):
             self.assertIn(f"stock={rules.GAME_RULE_STOCK},time={rules.GAME_RULE_MINUTES}", m)
             self.assertNotIn(f"stock={rules.STOCKS},time=", m)
-            cfg = match_config.MatchSpec.from_string(m)
-            self.assertEqual((cfg.stock, cfg.time, cfg.stage), (rules.GAME_RULE_STOCK, rules.GAME_RULE_MINUTES, "end"))
+            self.assertIn("stage=end", m)
 
     def test_manifest_pins_the_rules(self):
         s = manifest.SETTINGS

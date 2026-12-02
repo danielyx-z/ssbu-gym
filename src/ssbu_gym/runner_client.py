@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import time
 import urllib.parse
+import zipfile
 from typing import Callable
 
 from ssbu_gym import participant
@@ -74,12 +75,32 @@ def _explain(status: int, body: bytes, headers) -> str:
     return f"server answered {status}: {said or hint}" + (f" ({hint})" if said and hint else "")
 
 
+#: ``X-Author`` / ``X-Linkedin`` of the bot being submitted: how the server tells people on one network apart.
+_IDENTITY: dict[str, str] = {}
+
+
+def _identity_of(zip_path: str) -> dict[str, str]:
+    """The author and LinkedIn address in the zip's submission.json, as (percent-encoded) request headers."""
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            name = next(n for n in z.namelist() if n == "submission.json" or n.endswith("/submission.json"))
+            info = z.getinfo(name)
+            m = json.loads(z.read(name)) if info.file_size <= (1 << 20) else {}
+    except (StopIteration, OSError, ValueError, zipfile.BadZipFile):
+        return {}
+    out = {}
+    for key, header in (("author", "X-Author"), ("linkedin", "X-Linkedin")):
+        if isinstance(m.get(key), str) and m[key].strip():
+            out[header] = urllib.parse.quote(m[key].strip()[:300])
+    return out
+
+
 def request(base: str, method: str, path: str, token: str | None = None, *, body=None,
             headers: dict | None = None, timeout: float = 30.0, sink=None):
     """One request.  Returns ``(status, headers, body bytes)``; with ``sink`` (a file) the body is streamed
     into it (at most ``MAX_DOWNLOAD`` bytes) and the bytes returned are empty."""
     conn, netloc = _connect(base, timeout)
-    h = dict(headers or {})
+    h = dict(_IDENTITY, **(headers or {}))
     if token:
         h["Authorization"] = f"Bearer {token}"
     try:
@@ -216,6 +237,8 @@ def submit(target: str, server: str, token: str | None, *, wait_for: bool = Fals
             zip_path = target
         else:
             raise ClientError(f"{target}: no such folder or zip")
+        _IDENTITY.clear()
+        _IDENTITY.update(_identity_of(zip_path))
         info = upload(server, zip_path, token, opponent)
         job = info["job"]
         say(f"job {job}: {info['status']}" + (" (this exact zip was already submitted)" if info["duplicate"] else ""))
@@ -252,5 +275,6 @@ def submit(target: str, server: str, token: str | None, *, wait_for: bool = Fals
         say(f"error: {exc}")
         return EXIT_BAD_SETUP
     finally:
+        _IDENTITY.clear()
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)

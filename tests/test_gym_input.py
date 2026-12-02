@@ -448,8 +448,7 @@ def _romfs() -> str | None:
     env = os.environ.get("SSBU_ROMFS")
     if env:
         return env
-    for cand in (os.path.join(REPO, "..", "dump", "romfs"),
-                 "/home/daniel/Projects/SSBU/dump/romfs"):
+    for cand in (os.path.join(REPO, "..", "dump", "romfs"),):
         if os.path.isdir(cand):
             return cand
     return None
