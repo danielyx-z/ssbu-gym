@@ -4,6 +4,7 @@
     ssbu-arena check SUBMISSION                        no game needed; explains what to fix
     ssbu-arena pack SUBMISSION                         check, then build the zip to send in
     ssbu-arena runtime status|apply|build              the RL patches for the ssbu-recomp runtime
+    ssbu-arena selfcheck                               verify your built game reads sane live values
     python -m ssbu_gym.arena validate SUBMISSION
     python -m ssbu_gym.arena doctor
     python -m ssbu_gym.arena manifest write|check FILE
@@ -26,6 +27,7 @@ import sys
 import time
 
 from ssbu_gym import duel, launch, manifest, match, participant, rules, runner_cli, runtime, sandbox, submission
+from ssbu_gym import selfcheck
 
 #: decisions per game: the 3-minute clock (rules.GAME_STEPS = 5400); pinned in the manifest
 EPISODE_STEPS = rules.GAME_STEPS
@@ -330,6 +332,7 @@ def main(argv=None) -> int:
     rt.add_argument("--recomp", help="the ssbu-recomp checkout (default: SSBU_RECOMP_DIR or a sibling ssbu-recomp)")
     rt.add_argument("--check", action="store_true", help="apply: only try it in a throw-away clone")
     sub.add_parser("doctor", help="check this machine")
+    sub.add_parser("selfcheck", help="verify on your built game that the kit reads sane live values")
     m = sub.add_parser("manifest", help="write or check the tournament manifest")
     m.add_argument("action", choices=["write", "check"])
     m.add_argument("file")
@@ -376,6 +379,8 @@ def main(argv=None) -> int:
         return runtime.build(a.recomp)
     if a.cmd == "doctor":
         return doctor()
+    if a.cmd == "selfcheck":
+        return selfcheck.run()
     if a.cmd == "manifest":
         if a.action == "write":
             built = manifest.build()

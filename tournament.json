@@ -1,0 +1,29 @@
+{
+ "format": "ssbu-manifest-v1",
+ "ssbu_gym": "0.1.0.dev0",
+ "game_version": "13.0.4",
+ "main_elf_sha256": "251d7431d7426aebb570745aabb93bb4072118d39d5f5d8d3fbb404dcd390a0a",
+ "recomp": {
+  "commit": "5f3008846fedd8928d55f6db3476534044ff6724",
+  "branch": "rl-runtime",
+  "runtime_tree": "f1c7e5d4ac735610e81f5f44783a50b2b1652886",
+  "runtime_dirty": false
+ },
+ "binary_sha256": "e78e7090d9c3a4d5c27ec67f98b56b097773620eb16a97c680a4db4d6bad735a",
+ "settings": {
+  "frame_skip": 2,
+  "episode_decisions": 5400,
+  "stocks": 3,
+  "minutes": 3,
+  "solo_match": "p1=donkey,p1=human,p2=donkey,p2=cpu,cpu=7,stage=end,players=2,stock=255,time=999,items=off,hazards=off",
+  "duel_match": "p1=donkey,p1=human,p2=donkey,p2=human,stage=end,players=2,stock=255,time=999,items=off,hazards=off",
+  "speed": 4,
+  "score": "game: more stocks left (of 3) wins, then lower damage %, else draw; a policy fault loses the game. match: game points (win 1, draw 0.5), then the tiebreak total of dealt - taken + 500 * (kos - deaths) - 500 per fault"
+ },
+ "environment": {
+  "python": "3.12.3",
+  "os": "Linux x86_64",
+  "numpy": "2.5.5",
+  "gymnasium": "1.4.0"
+ }
+}
