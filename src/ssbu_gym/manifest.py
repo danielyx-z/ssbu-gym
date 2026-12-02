@@ -6,7 +6,7 @@
 It records the game version, the ssbu-recomp commit and the hash of its
 ``runtime/`` tree (the part this project patches), the hash of the built binary,
 the ``main.elf`` hash (your own dump: contestants must have the same game
-version, which the hash proves without sharing the file), the ssbu-gym version,
+version, which the hash proves without sharing the file), the ssbu-gym version, the Python / numpy / gymnasium versions (a warning if they differ),
 and the match settings (stage, characters, decision length, the 3-stock / 5-minute rule, the scoring).
 ``check`` lists every difference; a built binary may differ between machines, so
 that one is only a warning.
@@ -16,7 +16,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import subprocess
+from importlib import metadata
 
 import ssbu_gym
 from ssbu_gym import launch, rules
@@ -39,6 +41,20 @@ def _sha(path: str) -> str | None:
     return h.hexdigest()
 
 
+def _version(dist: str) -> str | None:
+    try:
+        return metadata.version(dist)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def environment() -> dict:
+    """The moving parts of the machine a policy runs on: what a bot's numbers can depend on (all but ``python`` and ``os`` are
+    pip packages).  Compared as warnings: a different minor Python or numpy rarely changes a policy, but it can."""
+    return {"python": platform.python_version(), "os": f"{platform.system()} {platform.machine()}",
+            "numpy": _version("numpy"), "gymnasium": _version("gymnasium")}
+
+
 def _git(recomp: str, *args: str) -> str:
     return subprocess.run(["git", "-C", recomp, *args], capture_output=True, text=True).stdout.strip()
 
@@ -59,6 +75,7 @@ def build(recomp_dir: str | None = None) -> dict:
         },
         "binary_sha256": _sha(os.path.join(r, "build-linux", "work", "ssbu_native")),
         "settings": SETTINGS,
+        "environment": environment(),
     }
 
 
@@ -81,4 +98,8 @@ def check(manifest: dict, recomp_dir: str | None = None) -> tuple[list[str], lis
         errors.append("match settings differ")
     if now["binary_sha256"] != manifest["binary_sha256"]:
         warns.append("built binary differs (expected across machines and compilers)")
+    for key, want in (manifest.get("environment") or {}).items():
+        have = now["environment"].get(key)
+        if have != want:
+            warns.append(f"{key} is {have}, the tournament pinned {want}")
     return errors, warns

@@ -1,8 +1,16 @@
 # Hosted runner: send a bot, get a match and a video
 
 For people without the game: `ssbu-arena submit` uploads a bot to a machine that has it, which plays one short match
-against the CPU and sends back `result.json` and a video. It is **dev feedback only**: a hosted run is never rankable
-(`"rankable": false` in the result). Contestants who train locally keep using `ssbu-arena run`.
+against the CPU and sends back `result.json` and a video. It is a **test service, not the way to compete**: a hosted run is
+never rankable (`"rankable": false` in the result), and the CPU opponent is not reproducible. Use it to check that your bot loads
+and plays on the real game and to get a video. To train and evaluate for real, **run your own copy** of the game
+([ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) + this project's runtime patches, `docs/ENVIRONMENT.md`) and pin
+it to the tournament manifest (`ssbu-arena manifest check tournament.json`); keep using `ssbu-arena run` there.
+
+**What the token is.** The server takes a bearer token (a long random string the host gives you, one per contestant) with every
+request: `--token-file` or `SSBU_RUNNER_TOKEN`. It is not an account. It stops strangers from running code on the host's PC, it
+makes your jobs visible only to you (another token gets a 404 for your job id), and it is what the rate limit and the queue cap
+are counted against. Treat it like a password; the host can revoke it by deleting its line and restarting the runner.
 
 ## Contestant
 

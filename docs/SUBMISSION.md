@@ -28,7 +28,7 @@ my_submission/
 | `entry` | yes | `"module:Class"`, e.g. `"policy:Policy"` |
 | `author`, `description` | no | free text |
 | `character` | no | `"donkey"` for the tournament (section 6). The engine can run other fighters, but the event's rules decide |
-| `requires` | no | packages you import, for the host to check (`numpy`, `ssbu-gym` are always there) |
+| `requires` | no | packages you import, **pinned** (`"numpy==2.1.3"`): it is the record of what your bot ran on, for the host to reproduce. `numpy`, `ssbu-gym` are always there |
 
 Zip files may hold the files at the top level or inside one folder. Unsafe paths
 (`../x`) are refused. A submission may be at most 200 MB unpacked and 5000 files (a zip that declares more

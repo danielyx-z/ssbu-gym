@@ -8,7 +8,20 @@ someone else's policy.
 > **Status: work in progress, local only.** Playing a policy against the CPU and
 > against another policy both work on the real game (launch, menus, lockstep,
 > reset, scoring, match runner, sample submission; 13 live tests). The sandbox
-> and the `ssbu-arena` CLI (`validate`, `doctor`, `run`) work; the hosted runner exists but was only tested offline (`docs/HOSTED.md`). See "Status" in `docs/ENVIRONMENT.md`.
+> and the `ssbu-arena` CLI (`validate`, `doctor`, `run`) work; the hosted runner (a test service, `docs/HOSTED.md`) is live and was tested end to end through a public tunnel. See "Status" in `docs/ENVIRONMENT.md`.
+
+## Run your own copy (the real way to compete)
+
+The hosted runner at the organiser's address is a **test service**: one match against the game's CPU, a result and a video, never
+rankable. Real work (training, evaluating, comparing bots) happens on **your own machine** with your own build of the game:
+
+1. Build the game from your own dump with [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) (`docs/ENVIRONMENT.md`).
+2. Apply this project's runtime patches (`ssbu-arena runtime status | apply | build`, `runtime/README.md`).
+3. Pin everything to the tournament manifest, so your results mean the same thing as everyone's:
+   `ssbu-arena manifest check tournament.json` (game version, `main.elf` hash, ssbu-recomp commit and `runtime/` hash, match
+   settings, plus Python / numpy / gymnasium versions as warnings). The organiser publishes `tournament.json`; it errors on a
+   different game or runtime and warns on a different Python or numpy.
+4. Pin your own bot's packages in `submission.json` (`"requires": ["numpy==2.1.3"]`, `docs/SUBMISSION.md`).
 
 ## Make a submission in five minutes (no game needed)
 
