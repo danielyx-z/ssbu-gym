@@ -95,7 +95,7 @@ FIELDS = [
     ("is_cpu",          "int32",   "1 when the record says CPU (record+0x92)"),
     ("is_on_rebirth",   "int32",   "1 while on the revival platform (record+0x38C)"),
     ("shield",          "int32",   "1 while in a GUARD status (v1, derived)"),
-    ("shield_size",     "float32", "shield size (0 until a source is known)"),
+    ("shield_size",     "float32", "unused, always 0: use shield_hp"),
     ("is_enable_cancel", "int32",  "CancelModule::is_enable_cancel (module+0x1C)"),
     ("hitstun",         "int32",   "1 while in a DAMAGE reaction status (derived)"),
     ("buttons",         "uint32",  "raw ControlModule button bitmask"),

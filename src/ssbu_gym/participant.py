@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 
-from ssbu_gym import submission
+from ssbu_gym import rules, state_schema, submission
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}")
 TEMPLATES = ("bc", "rushdown", "net")
@@ -132,14 +132,28 @@ def _write(path: str, text: str) -> None:
         f.write(text)
 
 
-def init(name: str, dest: str = ".", template: str = DEFAULT_TEMPLATE, author: str = "",
-         linkedin: str = "") -> str:
+def init(name: str, dest: str = ".", template: str | None = None, author: str = "",
+         linkedin: str = "", character: str = "donkey", say=print) -> str:
     """Create ``dest/name`` with a manifest and a policy that passes ``check``.  Returns the folder.
 
     Templates: ``bc`` (default) the behavioural-cloned Donkey Kong policy of ``examples/dk_bc``;
-    ``rushdown`` a short hand-written bot; ``net`` a numpy network skeleton with placeholder weights."""
-    if template not in TEMPLATES:
+    ``rushdown`` a short hand-written bot; ``net`` a numpy network skeleton with placeholder weights.
+    ``character`` is any name in :data:`ssbu_gym.rules.CHARACTERS`.  The ``bc`` network was trained as
+    Donkey Kong, so another character with the default template falls back to ``rushdown``; asking for
+    ``bc`` explicitly with another character is an error."""
+    if character not in rules.CHARACTERS:
+        raise ValueError(f"unknown character {character!r}; choose one of {', '.join(rules.CHARACTERS)}")
+    if template is None:
+        template = DEFAULT_TEMPLATE
+        if character != "donkey":
+            template = "rushdown"
+            say(f"note: the bc template is a Donkey Kong network, so {character} uses the rushdown template "
+                f"instead (--template net shows a network skeleton)")
+    elif template not in TEMPLATES:
         raise ValueError(f"unknown template {template!r}; choose one of {', '.join(TEMPLATES)}")
+    elif template == "bc" and character != "donkey":
+        raise ValueError(f"the bc template is a Donkey Kong network and cannot play {character!r}; "
+                         "use --template rushdown or --template net")
     folder_name = os.path.basename(os.path.normpath(name))
     if not NAME_RE.fullmatch(folder_name):
         raise ValueError(f"name {name!r}: use 2 to 32 lowercase letters, digits, '-' or '_', starting with a letter")
@@ -152,7 +166,7 @@ def init(name: str, dest: str = ".", template: str = DEFAULT_TEMPLATE, author: s
                                 "checkout of the repository (pip install -e .), or use --template rushdown")
     os.makedirs(folder, exist_ok=True)
     manifest = {"format": submission.FORMAT, "name": folder_name, "version": "0.1.0",
-                "entry": "policy:Policy", "character": "donkey",
+                "entry": "policy:Policy", "character": character,
                 "requires": ["numpy", "ssbu-gym"], "description": ""}
     manifest["author"] = author or "anonymous"          # any plain text; shown in the result
     if linkedin:
@@ -182,6 +196,7 @@ def init(name: str, dest: str = ".", template: str = DEFAULT_TEMPLATE, author: s
 _STDLIB = set(getattr(sys, "stdlib_module_names", ())) | {"__future__"}
 _PROVIDED = {"numpy", "ssbu_gym"}
 _OPPONENT_VIEW = {"dx": "dx", "dy": "dy", "facing_rel": "facing_rel"}
+_CONTROLLER_FIELDS = frozenset(state_schema.CONTROLLER_FIELDS)
 
 
 def _sources(directory: str):
@@ -242,6 +257,10 @@ def lint(directory: str) -> tuple[list[str], list[str]]:
                                               (isinstance(node.value, ast.Name) and node.value.id in opp_names)):
                     warns.append(f"{rel}:{node.lineno}: opponent[\"{key}\"] is the OPPONENT's view of you, so its sign "
                                  f"is reversed. Use state[\"self\"][\"{key}\"], or ssbu_gym.helpers.toward(state).")
+                if key in _CONTROLLER_FIELDS and (_is_opponent(node.value) or
+                                                  (isinstance(node.value, ast.Name) and node.value.id in opp_names)):
+                    warns.append(f"{rel}:{node.lineno}: state[\"opponent\"] has no \"{key}\": the opponent's "
+                                 "controller input is hidden and only state[\"self\"] carries it.")
                 if key == "stock":
                     warns.append(f"{rel}:{node.lineno}: 'stock' is the game's raw field and not a count (it reads -1, 0 "
                                  "or 3 whatever happened); use state[\"self\"][\"stocks_left\"] / "

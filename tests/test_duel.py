@@ -44,6 +44,21 @@ class EgoStateTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             duel.ego_state(snap(), 2)
 
+    def test_the_opponents_controller_input_is_hidden(self):
+        fields = ("buttons", "stick_x", "stick_y", "cstick_x", "cstick_y", "trigger")
+        s = snap(ge.make_fighter(buttons=1, stick_x=0.5, stick_y=-0.5, cstick_x=0.25, cstick_y=-0.25, trigger=1.0),
+                 ge.make_fighter(buttons=2, stick_x=-1.0))
+        a, b = duel.ego_state(s, 0), duel.ego_state(s, 1)
+        for key in fields:
+            self.assertIn(key, a["self"])
+            self.assertNotIn(key, a["opponent"])
+            self.assertIn(key, b["self"])
+            self.assertNotIn(key, b["opponent"])
+        self.assertEqual((a["self"]["buttons"], b["self"]["buttons"]), (1, 2))
+        # the observation is built from the same two dicts and is unchanged
+        from ssbu_gym.env.gym_obs import PolicyObservation
+        np.testing.assert_array_equal(PolicyObservation().build([a["self"], a["opponent"]]), a["obs"])
+
 
 class ScoreTest(unittest.TestCase):
     def test_damage_and_deaths(self):

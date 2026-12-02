@@ -9,7 +9,7 @@ import zipfile
 
 import numpy as np
 
-from ssbu_gym import submission
+from ssbu_gym import rules, submission
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE = os.path.join(ROOT, "examples", "dk_bc")
@@ -110,6 +110,31 @@ class ValidateTest(Tmp):
             "    def act(self, state):\n        state['self']['damage'] = 1e9\n"
             "        return {'buttons': np.zeros(12), 'stick': (0, 0), 'cstick': (0, 0)}\n")
         self.assertTrue(submission.validate(self.make(code=code), decisions=5).ok)
+
+    def test_an_unknown_character_is_refused_with_the_allowed_names(self):
+        rep = submission.validate(self.make({**GOOD, "character": "luigi"}), decisions=5)
+        self.assertFalse(rep.ok)
+        text = " ".join(rep.errors)
+        self.assertIn("luigi", text)
+        for name in rules.CHARACTERS:
+            self.assertIn(name, text)
+
+    def test_a_non_donkey_character_is_accepted(self):
+        rep = submission.validate(self.make({**GOOD, "character": "mario"}), decisions=5)
+        self.assertTrue(rep.ok, rep.errors)
+
+
+class SyntheticStateTest(unittest.TestCase):
+    def test_the_manifest_character_is_self_and_the_opponent_stays_donkey(self):
+        st = submission.synthetic_states(1, character="mario")[0]
+        self.assertEqual(st["self"]["character"], "mario")
+        self.assertEqual(st["opponent"]["character"], "donkey")
+
+    def test_the_opponents_controller_input_is_hidden(self):
+        st = submission.synthetic_states(1)[0]
+        for key in ("buttons", "stick_x", "stick_y", "cstick_x", "cstick_y", "trigger"):
+            self.assertIn(key, st["self"])
+            self.assertNotIn(key, st["opponent"])
 
 
 class ZipTest(Tmp):

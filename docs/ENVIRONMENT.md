@@ -31,7 +31,7 @@ There is no simulator or mock: everything runs on the real game.
 |---|---|---|
 | 1. No game | Python, numpy | write a policy and check it with `python -m ssbu_gym.submission` (format, speed, action shape) |
 | 2. Live | the game dump, the runtime branch, Linux, a display | play against the CPU, train with RL, run the live tests |
-| 3. Hosted | nothing | *(planned)* submit to a runner and get a result |
+| 3. Hosted | nothing | submit to a runner and get a result (`docs/HOSTED.md`) |
 
 ## 3. Start the game and play the CPU
 
@@ -55,8 +55,8 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus,
   launch in three under CPU load). It needs `SSBU_RECOMP_DIR` (or a
   `ssbu-recomp` checkout beside this repository). Logs go to `~/.cache/ssbu_gym/`.
   A launch takes about 30 to 40 seconds. Set `SSBU_SAVE_BACKUP=<a known-good system_data.bin>` and every launch first copies it over the game's save (target: `SSBU_SAVE_TARGET`, default the userdata `save/save_data/system_data.bin`; a game started with its own `userdata=` folder is only restored when `SSBU_SAVE_TARGET` is set): each game session rewrites that file, and a drifted copy parks the menu walk on the rule-set picker. `SSBU_MENU_TIMEOUT=60` shortens the time one menu walk gets before the game is restarted (default 120 s; a failed walk costs the whole timeout). Use `speed=4`: lockstep needs a speed other than 1, and the menu walk's timing is only tuned for 4.
-* `SOLO_MATCH` is Donkey Kong (you) against a level-7 CPU Donkey Kong on Final
-  Destination, items and hazards off. The tournament rule is 3 stocks and 3 minutes, enforced by the arena; the
+* `SOLO_MATCH` is you against a level-7 CPU on Final
+  Destination, items and hazards off; both default to Donkey Kong (`launch.solo_match(level, p1, p2)` picks other fighters). The tournament rule is 3 stocks and 3 minutes, enforced by the arena; the
   match string carries the game's wide internal rule (`rules.MATCH_RULES`, 255 stocks / 999 minutes) so the game
   never ends the fight itself and the in-fight reset between games keeps working (the HUD therefore shows 255).
   Change the level
@@ -144,9 +144,8 @@ the match runner against the CPU, and the sample submission playing a fight.
 | Policy against policy (two human fighters, one pad each) | **works on the real game** (3 live tests) |
 | Menu walk | works; a launch fails and is retried about 1 time in 3 under load |
 | Sandboxed policy process (`sandbox.py`, 15 tests with hostile policies), `ssbu-arena validate/doctor/run` | **works** (run checked live, sandboxed, vs CPU and vs a policy) |
-| Hosted runner, runtime manifest with checksums | not built |
+| Hosted runner, runtime manifest with checksums | **works** (runner: `docs/HOSTED.md`; manifest: `ssbu-arena manifest`) |
 | Public runtime fork | the patch series is in `runtime/` (apply with `ssbu-arena runtime apply`; applies cleanly, compiles); not published as a repository; the live runs above used the private build, not yet one built from this series |
-| Character rule (Donkey Kong mirror) | assumed, not confirmed |
 
 **Two players on one game.** Works. A human player 2 made from the saved CPU panel
 has controller slot -1, so the game gave it no pad and it read player 1's. The
@@ -176,6 +175,21 @@ the controllers join and both hands work, but no "READY TO FIGHT" banner appears
 * A fighter that is about to respawn at the moment of a reset is handled by the
   repeated reset above.
 
+
+## The game save
+
+The menu walk needs a known-good `system_data.bin` with the saved rulesets, the saved CPU panel and the characters it
+has unlocked. Every game session rewrites that file, and a drifted copy parks the menu walk on the rule-set picker.
+
+`SSBU_SAVE_BACKUP` names the known-good file; before each launch it is copied over `SSBU_SAVE_TARGET`, which defaults
+to `~/.local/share/ssbu-recomp/userdata/save/save_data/system_data.bin` (or
+`<userdata>/save/save_data/system_data.bin` for a game started with its own `userdata=`). A game started with its own
+`userdata=` folder is left alone unless `SSBU_SAVE_TARGET` is set: the backup is the default folder's save, and copying
+it over another one would destroy it.
+
+The other files of the save folder are not needed; the game makes its own. In Docker the known-good file is mounted as
+`/seed/system_data.bin` (`docs/DOCKER.md`). How to prepare that save in-game is not documented in this repository: the
+organiser must supply the known-good `system_data.bin`.
 
 ## Characters, the unlocked save and projectiles
 
@@ -346,5 +360,7 @@ fighter's own follow-ups (Cloud's 483 `special_hi2`, Ganondorf's 486 `special_hi
 use the one they are built on (Toon Link → Link, Daisy → Peach, Lucina → Marth...). The old name table in
 `memory/schema.py` came from another numbering and was wrong for nearly every id; it is now the game's table.
 
-Not available yet: intangibility (dodges, ledge) as a flag, shield health, hurtboxes. The state name tells
-dodges and ledge actions apart.
+Shield health, hitstun frames left, invincibility / intangibility, ledge grabs and the stored resources of Donkey Kong,
+Samus, Sheik, R.O.B. and Cloud are in the fighter state (`shield_hp`, `hitstun_frames`, `hit_status`, `ledge_grabs`,
+`resources`); they are not part of the 112-value `obs`. Not available yet: hurtboxes, move staling, grab escape progress,
+and the stored resources of other fighters.

@@ -1,6 +1,6 @@
 """Command line: check a submission, check the machine, play matches.
 
-    ssbu-arena init NAME [--template bc|rushdown|net]  start a submission folder that already runs
+    ssbu-arena init NAME [--character donkey] [--template bc|rushdown|net]  start a submission folder
     ssbu-arena check SUBMISSION                        no game needed; explains what to fix
     ssbu-arena pack SUBMISSION                         check, then build the zip to send in
     ssbu-arena runtime status|apply|build              the RL patches for the ssbu-recomp runtime
@@ -312,8 +312,11 @@ def main(argv=None) -> int:
     v.add_argument("--no-sandbox", action="store_true", help="run the policy inside this process")
     i = sub.add_parser("init", help="start a new submission folder that already runs")
     i.add_argument("name")
-    i.add_argument("--template", choices=participant.TEMPLATES, default="rushdown",
-                   help="rushdown: a hand-written bot to edit; net: a numpy neural network to put your weights in")
+    i.add_argument("--character", default="donkey",
+                   help=f"your fighter (default: donkey); one of {', '.join(rules.CHARACTERS)}")
+    i.add_argument("--template", choices=participant.TEMPLATES, default=None,
+                   help="bc (default): the Donkey Kong behavioural clone; rushdown: a hand-written bot to edit; "
+                        "net: a numpy neural network to put your weights in")
     i.add_argument("--author", default="", help="your name or handle, any plain text (default: anonymous)")
     i.add_argument("--linkedin", default="", help="optional: your LinkedIn address, https://www.linkedin.com/in/...")
     c = sub.add_parser("check", help="check a submission without a game, and explain what to fix")
@@ -353,7 +356,8 @@ def main(argv=None) -> int:
         return 0 if rep.ok else 1
     if a.cmd == "init":
         try:
-            folder = participant.init(a.name, template=a.template, author=a.author, linkedin=a.linkedin)
+            folder = participant.init(a.name, template=a.template, author=a.author, linkedin=a.linkedin,
+                                      character=a.character)
         except (ValueError, FileExistsError, FileNotFoundError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return EXIT_BAD_SETUP

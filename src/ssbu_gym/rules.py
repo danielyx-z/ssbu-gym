@@ -3,9 +3,10 @@
 Everything else (``duel``, ``match``, ``arena``, ``runner``, ``manifest``, the docs) takes its numbers and its
 decision from here.  ``docs/SUBMISSION.md`` section 6 is the prose version of this module.
 
-**A game** (one episode) is a 3-stock, 3-minute fight: Donkey Kong mirror on Final Destination, items and
-hazards off.  A decision is 2 game frames (30 per second), so the 3-minute clock is ``GAME_STEPS`` = 5400
-decisions.  The game ends at whichever comes first:
+**A game** (one episode) is a 3-stock, 3-minute fight on Final Destination, items and hazards off.  The
+two contestants may pick any of :data:`CHARACTERS`, so a game can be a mirror or two different fighters.  A
+decision is 2 game frames (30 per second), so the 3-minute clock is ``GAME_STEPS`` = 5400 decisions.  The
+game ends at whichever comes first:
 
 * a fighter loses its 3rd stock (``END_STOCKS``);
 * the clock runs out: 5400 decisions after the reset (``END_TIME``);
@@ -41,8 +42,8 @@ GAME_STEPS = MATCH_MINUTES * 60 * DECISIONS_PER_SECOND
 #: Game frames in a full game (10800).
 GAME_FRAMES = GAME_STEPS * FRAME_SKIP
 
-#: Internal names of the fighters the game was checked with (the hosted runner lets a contestant choose any of
-#: them for the CPU opponent; ``launch.solo_match`` takes the same names).
+#: Internal names of the fighters the game was checked with.  A contestant may name any of them in
+#: ``submission.json`` ("character"); the two players may differ.  ``launch.solo_match`` takes the same names.
 CHARACTERS = ("donkey", "mario", "link", "samus", "pikachu", "robot", "cloud", "ganon", "roy", "fox", "sheik",
               "rockman", "snake", "peach", "diddy", "toonlink", "murabito", "falco")
 

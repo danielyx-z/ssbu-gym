@@ -19,7 +19,6 @@ import argparse
 import importlib.util
 import json
 import os
-import re
 import sys
 import time
 import urllib.parse
@@ -81,6 +80,10 @@ def read_manifest(directory: str) -> dict:
             raise SubmissionError(f"{MANIFEST}: 'linkedin' (optional) must be a https://www.linkedin.com/... address")
     if m["entry"].count(":") != 1 or not all(m["entry"].split(":")):
         raise SubmissionError(f"{MANIFEST}: entry must look like 'policy:Policy'")
+    character = m.get("character", "donkey")
+    if character not in rules.CHARACTERS:
+        raise SubmissionError(f"{MANIFEST}: character {character!r} is not a fighter; "
+                              f"choose one of {', '.join(rules.CHARACTERS)}")
     return m
 
 
@@ -137,8 +140,10 @@ def load_policy(directory: str, manifest: dict | None = None) -> Any:
 # ---------------------------------------------------------------------------
 # synthetic states
 # ---------------------------------------------------------------------------
-def synthetic_states(n: int, seed: int = 0) -> list[dict]:
-    """A varied sequence of ego states: moving fighters, damage, odd statuses."""
+def synthetic_states(n: int, seed: int = 0, character: str = "donkey") -> list[dict]:
+    """A varied sequence of ego states: moving fighters, damage, odd statuses.
+
+    ``character`` is the ego fighter's name (the manifest's); the opponent stays Donkey Kong."""
     rng = np.random.default_rng(seed)
     builder = PolicyObservation()
     statuses = [0, 1, 2, 14, 16, 27, 28, 31, 54, 71, 73, 117, 119, 181, 470, 478]
@@ -159,11 +164,13 @@ def synthetic_states(n: int, seed: int = 0) -> list[dict]:
         deaths = (min(rules.STOCKS - 1, i // 70), min(rules.STOCKS - 1, i // 90))   # stocks go down over a check
         me["stocks_left"] = rules.stocks_left(deaths[side])
         other["stocks_left"] = rules.stocks_left(deaths[1 - side])
-        for f in (me, other):
-            f["character"] = "donkey"
-            f["status_name"] = kinds.status_name(f["action_state"], "donkey")
-            f["status_group"] = kinds.status_group(f["action_state"], "donkey")
-            f.update(objects_mod.fighter_extra_dict(None, "donkey", (f["x"], f["y"])))
+        for f, ch in ((me, character), (other, "donkey")):
+            f["character"] = ch
+            f["status_name"] = kinds.status_name(f["action_state"], ch)
+            f["status_group"] = kinds.status_group(f["action_state"], ch)
+            f.update(objects_mod.fighter_extra_dict(None, ch, (f["x"], f["y"])))
+        for key in duel.CONTROLLER_FIELDS:                 # the opponent's inputs are hidden
+            other.pop(key, None)
         if i % 4 == 1:                     # a jab in progress
             me["hitboxes"] = [{"id": 0, "x": me["x"] + 8.0, "y": me["y"] + 6.0, "damage": 2.2, "size": 1.8,
                                "angle": 361, "kbg": 25, "fkb": 0, "bkb": 20}]
@@ -251,8 +258,7 @@ def validate(path: str, decisions: int = 200, seed: int = 0,
                 rep.fail(f"submission is {size:.0f} MB; the limit is {MAX_SIZE_MB} MB")
             manifest = read_manifest(directory)
             rep.name = f"{manifest['name']} {manifest['version']}"
-            if not re.fullmatch(r"[a-z][a-z0-9_]{1,24}", str(manifest.get("character", "donkey"))):
-                rep.fail("character must be a lowercase internal fighter name, e.g. 'donkey'")
+            character = manifest.get("character", "donkey")
             if not rep.ok:
                 return rep
             if use_box:
@@ -266,7 +272,7 @@ def validate(path: str, decisions: int = 200, seed: int = 0,
             rep.fail(f"could not build the policy: {type(exc).__name__}: {exc}")
             return rep
         try:
-            _run_checks(rep, policy, decisions, seed, budget_s)
+            _run_checks(rep, policy, decisions, seed, budget_s, character)
         finally:
             closer = getattr(policy, "close", None)
             if callable(closer):
@@ -274,8 +280,9 @@ def validate(path: str, decisions: int = 200, seed: int = 0,
     return rep
 
 
-def _run_checks(rep: Report, policy: Any, decisions: int, seed: int, budget_s: float) -> None:
-    states = synthetic_states(decisions, seed)
+def _run_checks(rep: Report, policy: Any, decisions: int, seed: int, budget_s: float,
+                character: str = "donkey") -> None:
+    states = synthetic_states(decisions, seed, character)
     times: list = []
 
     def run() -> list:

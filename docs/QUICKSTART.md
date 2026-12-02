@@ -12,6 +12,8 @@ ssbu-arena pack mybot            # check again, then builds mybot-0.1.0.zip: sen
 ```
 
 That is the whole loop. `check` takes a few seconds and runs your bot in the same sandbox as the tournament.
+`init` starts from Donkey Kong; `ssbu-arena init mybot --character samus` (any of `ssbu_gym.rules.CHARACTERS`)
+makes a bot for another fighter, from the short `rushdown` template (the cloned and example networks are Donkey Kong).
 
 ## Where you start
 
@@ -60,15 +62,15 @@ class Policy:
 | slow `act()` | the budget is 250 ms; load files in `__init__`, not in `act` |
 | memory kept between episodes | clear it in `reset()` |
 
-Other facts that are easy to trip on: **L and R are grab, not shield** (shield is ZL/ZR); PLUS is ignored; you are
-Donkey Kong on Final Destination; a decision is 2 frames, 30 per game second.
+Other facts that are easy to trip on: **L and R are grab, not shield** (shield is ZL/ZR); PLUS is ignored; your
+fighter is the one in `submission.json` (default Donkey Kong) on Final Destination; a decision is 2 frames, 30 per game second.
 
 ## Do I need the game?
 
 | You want to | Need the game? |
 |---|---|
 | write a bot, check it, send it in | **No.** `init`, `check`, `pack` need nothing but Python. |
-| see it play | Not on your machine: the organiser runs matches (and, when they host a runner, you get the result and a video back: `docs/HOSTED.md`). |
+| see it play | Not on your machine: the organiser runs matches; the hosted runner sends back the result and a video (`docs/HOSTED.md`). |
 | train with RL on your own machine | **Yes, once.** You build the game from your own dump (a local compile of about 1.5 hours; nothing is downloaded, and prebuilt binaries cannot be shared because they are derived from the game). After that, changing the runtime patches rebuilds in seconds (`ssbu-arena runtime build`). Setup: `docs/ENVIRONMENT.md` and `runtime/README.md`; `ssbu-arena doctor` and `ssbu-arena runtime status` tell you early what is missing. |
 
 ## Trying it on the real game

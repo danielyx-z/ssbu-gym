@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Policy observation profile v1 for the SSBU gym environment.
 
-Layout (CONTRACTS.md), flat ``Box(float32)``, P1 then P2, 56 values each
-(112 total).  For one fighter::
+Layout (CONTRACTS.md), flat ``Box(float32)``, 56 values per fighter (112 total).
+In a policy state the ego fighter comes first: ``state["obs"]`` is your fighter,
+then the opponent (see ``duel.ego_state``).  For one fighter::
 
     x/100, y/100, vx/50, vy/50, damage/100, facing, on_ground, is_actionable,
     jumps_left/2, action_frame/60, shield, dist_to_blast/300, hitstun,
     is_on_rebirth, action_state one-hot(32), dx/100, dy/100, distance/200,
-    facing_rel, is_escape, is_tech, is_ledge, is_catch, is_landing,
-    is_shieldbreak
+    facing_rel, is_ledge, is_special, is_helpless, is_ko_rebirth, is_damage,
+    is_guard
 
 ``action_state`` is a curated one-hot of 32 entries: 31 common fighter status
 kinds plus a final ``OTHER`` bucket for everything else.  The curated list is

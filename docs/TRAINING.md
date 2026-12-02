@@ -23,6 +23,8 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:       # you (player 1) aga
     obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 ```
 
+Both fighters default to Donkey Kong; `launch.solo_match(level, "samus", "mario")` picks another fighter for either side.
+
 * `obs`: 112 floats, **your fighter first, then the opponent**, raw physical values (damage in percent, positions in world
   units). The `state["obs"]` your bot receives at tournament time is built the same way, so a model trained on these
   observations sees the same inputs once submitted. **Keep the defaults** (`normalize_obs=False`): normalise inside your

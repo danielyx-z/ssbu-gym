@@ -32,6 +32,7 @@ from ssbu_gym import stages
 from ssbu_gym import kinds
 from ssbu_gym import rules
 from ssbu_gym.memory import status_kinds
+from ssbu_gym.state_schema import CONTROLLER_FIELDS
 
 # ---------------------------------------------------------------------------
 # policies and opponents
@@ -94,8 +95,10 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
 
     ``obs`` is the flat observation with the ego fighter first, so a network
     trained as player 1 plays either side unchanged.  ``self``/``opponent``
-    are the raw fighter dicts (copies).  ``stocks_left`` in each fighter dict
-    is derived from ``score`` (deaths / kos), ``time_left`` from ``max_steps``.
+    are the raw fighter dicts (copies): ``self`` keeps the controller fields,
+    ``opponent`` does not (the opponent's inputs are hidden).  ``stocks_left``
+    in each fighter dict is derived from ``score`` (deaths / kos), ``time_left``
+    from ``max_steps``.
     """
     if side not in (0, 1):
         raise ValueError("side must be 0 or 1")
@@ -108,19 +111,22 @@ def ego_state(snap: Any, side: int, *, normalize: bool = False,
     sc = score or {}
     lost = {side: int(sc.get("deaths", 0)), 1 - side: int(sc.get("kos", 0))}
 
-    def fighter(f: dict, slot: int) -> dict:
+    def fighter(f: dict, slot: int, hide_controller: bool = False) -> dict:
         ch = chars[slot] or kinds.fighter_name(int(f.get("kind", -1)))
         st = int(f.get("action_state", 0))
         d = dict(f, character=ch, status_name=kinds.status_name(st, ch), status_group=kinds.status_group(st, ch))
         fx = (fighter_extra or {}).get(slot)
         d.update(objects_mod.fighter_extra_dict(fx, ch, (float(f["x"]), float(f["y"]))))
         d["stocks_left"] = rules.stocks_left(lost[slot], stocks)
+        if hide_controller:
+            for key in CONTROLLER_FIELDS:
+                d.pop(key, None)
         return d
 
     return {
         "obs": builder.build([me, other]),
         "self": fighter(me, side),
-        "opponent": fighter(other, 1 - side),
+        "opponent": fighter(other, 1 - side, hide_controller=True),
         "frame": int(snap.game_frame),
         "stage_id": int(snap.stage_id),
         "blast": tuple(snap.blast),

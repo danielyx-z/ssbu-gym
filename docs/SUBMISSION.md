@@ -29,7 +29,7 @@ my_submission/
 | `author` | no | who you are: any plain text on one line, at most 100 characters (a name, a handle, a team). Shown in `result.json`; not checked |
 | `linkedin` | no | optional, `https://www.linkedin.com/in/...`; shown in `result.json` |
 | `description` | no | free text |
-| `character` | no | `"donkey"` for the tournament (section 6). The engine can run other fighters, but the event's rules decide |
+| `character` | no | fighter to play (default `"donkey"`): `donkey`, `mario`, `link`, `samus`, `pikachu`, `robot`, `cloud`, `ganon`, `roy`, `fox`, `sheik`, `rockman`, `snake`, `peach`, `diddy`, `toonlink`, `murabito`, `falco`. `ssbu-arena init NAME --character X` sets it |
 | `requires` | no | packages you import, **pinned** (`"numpy==2.1.3"`): it is the record of what your bot ran on, for the host to reproduce. `numpy`, `ssbu-gym` are always there |
 
 Zip files may hold the files at the top level or inside one folder. Unsafe paths
@@ -77,7 +77,8 @@ If you want randomness, seed it in `reset()` (`np.random.default_rng(seed)`).
 | `step`, `max_steps`, `time_left` | decisions taken so far in this game, the game clock (5400 = 3 minutes), and the decisions left on it (`max_steps - step`) |
 
 The whole shape is defined in `ssbu_gym/state_schema.py` (`python -m ssbu_gym.state_schema` prints it;
-`check_state(state)` verifies a state, and the live tests run it on real game states).
+`check_state(state)` verifies a state, and the live tests run it on real game states). The generated full
+reference is [`docs/STATES.md`](STATES.md).
 
 Fighter fields (`state["self"]["x"]`):
 
@@ -91,6 +92,11 @@ Fighter fields (`state["self"]["x"]`):
 | `status_name`, `status_group` | the game's name of the state for this character, and a character-independent group (`special_hi`, `shield`, `ledge`, `hitstun`, ...; `ssbu_gym.kinds.STATUS_GROUPS`) |
 | `hitboxes` | the fighter's own live attack hitboxes (`id`, `x`, `y` world centre, `damage`, `size`, `angle`, `kbg`, `fkb`, `bkb`); empty when not attacking |
 | `hitlag` | freeze frames left after a hit |
+| `shield_hp`, `shield_max` | shield health now and when full (50) |
+| `hitstun_frames` | frames of hitstun left after being hit |
+| `hit_status` | 0 normal, 1 invincible, 2 intangible (dodge, ledge), 3 off (KO) |
+| `ledge_grabs` | ledge grabs since last on the ground |
+| `resources` | the character's stored resources: Donkey Kong `punch_charge` (0..110), Samus `charge_shot` (0..112), Sheik `needles` (0..6), R.O.B. `laser_energy` and `booster_fuel`, Cloud `limit_gauge`; empty for the others |
 | `motion`, `motion_frame`, `motion_end` | the animation (`attack_11`...; uncommon ones as a Hash40 in hex), its frame and its last frame |
 | `action_frame` | frames into the current action |
 | `on_ground`, `jumps_left`, `is_actionable` | movement state |
@@ -99,7 +105,7 @@ Fighter fields (`state["self"]["x"]`):
 | `dist_to_blast` | distance to the nearest blast zone |
 | `is_on_rebirth` | on the revival platform (after losing a stock) |
 | `stocks_left` | stocks this fighter has left in the game: 3 at the start, one less after each death; the game ends when one reaches 0. Counted by the arena (section 6), so it is exact. |
-| `buttons`, `stick_x`, `stick_y`, `cstick_x`, `cstick_y`, `trigger` | the fighter's current controller input (yours **and** the opponent's) |
+| `buttons`, `stick_x`, `stick_y`, `cstick_x`, `cstick_y`, `trigger` | your fighter's current controller input (only in `state["self"]`; the opponent has no input fields) |
 | `stock` | the game's raw field: **not a count** (it reads -1, 0 or 3 whatever happened). Use `stocks_left`. |
 
 Also in each fighter dict: `character`, the internal name (`state["opponent"]["character"]`
@@ -142,14 +148,14 @@ event rules.
 
 ## 6. How a match is scored
 
-**Reading `result.json`:** a match is several games (`summary.episodes`, 2 on the hosted runner). `episodes[i]` is one game: its
+**Reading `result.json`:** a match is several games (`summary.episodes`; the hosted runner plays one by default). `episodes[i]` is one game: its
 `kos` and `deaths` are at most 3 each (a game ends at 3 stocks lost). `summary.a` / `summary.b` are **totals over all those
 games**, so `kos: 6` after two games is 3 + 3, and `deaths` is the other side's `kos`. `stocks_left` and `percent` exist only per game.
 
 The rules are in one place, `ssbu_gym/rules.py`; this section is its prose version.
 
-* **Set-up:** both players are Donkey Kong on Final Destination (`stage=end`), items and hazards off,
-  **3 stocks, 3 minutes**. *(The mirror rule is the current plan, not yet confirmed.)* The game's own rule is left
+* **Set-up:** each side plays its own fighter (`character` in `submission.json`, default Donkey Kong) on Final
+  Destination (`stage=end`), items and hazards off, **3 stocks, 3 minutes**. The game's own rule is left
   wide (`stock=255,time=999`) and the arena enforces the 3-stock / 3-minute rule in Python: with the real rule in the
   game, its results screen ends the fight and the in-fight reset between games is refused. The HUD shows 255 stocks;
   the score and `stocks_left` / `time_left` are the tournament's.

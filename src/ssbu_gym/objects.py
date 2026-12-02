@@ -60,6 +60,23 @@ WEAPON_NAMES: dict[int, str] = {}
 ACC_MOTION, ACC_STOP = 0x88, 0x90
 
 
+#: Values read from the fighter's modules, offsets from the game's own getters and checked live (2026-12-02).
+#: WorkModule (accessor + 0x50): +0x18 -> work kinds; kind 0: floats at +0x10 (4 bytes each), ints at +0x20 (8 bytes each).
+#: Ids are the game's FIGHTER_*_WORK_ID_* constants (skyline-smash lua_const.rs).
+ACC_WORK, ACC_HIT = 0x50, 0xB0
+FLOAT_SHIELD, FLOAT_SHIELD_MAX, FLOAT_HITSTUN = 0x6, 0x8, 0x13
+INT_LEDGE_GRABS = 0xAB
+#: character -> {resource name: ("i" int / "f" float, work id)}; only values seen to behave on the real game
+RESOURCES = {
+    "donkey": {"punch_charge": ("i", 0xBE)},                 # 0..110, 1 per frame of wind-up
+    "samus": {"charge_shot": ("i", 0xBE)},                   # 0..112
+    "sheik": {"needles": ("i", 0xBD)},                       # 0..6
+    "robot": {"laser_energy": ("f", 0x4C), "booster_fuel": ("f", 0x4E)},   # fuel 160 = full
+    "cloud": {"limit_gauge": ("f", 0x4C)},
+}
+#: state["..."]["hit_status"]: HitModule::get_total_status
+HIT_NORMAL, HIT_INVINCIBLE, HIT_INTANGIBLE, HIT_OFF = 0, 1, 2, 3
+
 #: AttackModule layout (found live, see docs/ENVIRONMENT.md): accessor + 0xA0 -> module;
 #: module + 0x68 -> array of AttackData, 0x130 bytes each; in an element, +0x20 damage f32,
 #: +0x24 size f32, +0x28 angle i32, +0x2C base-knockback growth i32, +0x30 fixed knockback i32,
@@ -104,6 +121,12 @@ class FighterExtra:
     motion_frame: float = 0.0
     motion_end: float = -1.0        # last frame of the animation (-1 unknown)
     motion_rate: float = 1.0
+    shield_hp: float = 50.0
+    shield_max: float = 50.0
+    hitstun_frames: float = 0.0
+    hit_status: int = 0
+    ledge_grabs: int = 0
+    work: dict = field(default_factory=dict)       # ("i"/"f", id) -> value, for the ids in RESOURCES
 
 
 @dataclass
@@ -242,8 +265,42 @@ class ObjectReader:
                     end = m.f32(mot + 0x228)
                 if end is not None and math.isfinite(end) and 0 <= end < 10000:
                     fx.motion_end = float(int(end))
+            try:
+                self._values(acc, fx)
+            except Exception:                                  # noqa: BLE001
+                self.errors += 1
             out.setdefault(fx.entry, fx)
         return out
+
+    def _values(self, acc: int, fx: FighterExtra) -> None:
+        m = self.mem
+
+        def number(v, default):
+            return default if v is None or not math.isfinite(v) or abs(v) > 100000 else v
+
+        work = m.u64(acc + ACC_WORK)
+        kinds = m.u64(work + 0x18) if work else None
+        kind0 = m.u64(kinds) if kinds else None
+        if kind0:
+            floats, ints = m.u64(kind0 + 0x10), m.u64(kind0 + 0x20)
+            if floats:
+                fx.shield_hp = number(m.f32(floats + 4 * FLOAT_SHIELD), fx.shield_hp)
+                fx.shield_max = number(m.f32(floats + 4 * FLOAT_SHIELD_MAX), fx.shield_max)
+                fx.hitstun_frames = number(m.f32(floats + 4 * FLOAT_HITSTUN), 0.0)
+            if ints:
+                fx.ledge_grabs = int(number(m.i32(ints + 8 * INT_LEDGE_GRABS), 0))
+            for table in RESOURCES.values():       # the reader does not know the character: read every listed id
+                for key in table.values():
+                    base = ints if key[0] == "i" else floats
+                    if base:
+                        v = m.i32(base + 8 * key[1]) if key[0] == "i" else m.f32(base + 4 * key[1])
+                        fx.work[key] = number(v, 0)
+        hit = m.u64(acc + ACC_HIT)
+        status = m.u64(hit + 0x60) if hit else None
+        if status:
+            a, b = m.i32(status + 0x1C), m.i32(status + 0x20)
+            if a is not None and b is not None and 0 <= b <= 3:
+                fx.hit_status = max(a, b, 0)
 
     def _hitboxes(self, acc: int) -> list[Hitbox]:
         """The live hitboxes of the battle object whose accessor is ``acc``."""
@@ -359,12 +416,15 @@ class ObjectTracker:
 
 
 def fighter_extra_dict(fx: FighterExtra | None, character: str | None, fx_pos: tuple) -> dict:
-    """The per-fighter fields that come from the object reader (empty defaults without one)."""
-    if fx is None:
-        return {"hitboxes": [], "hitlag": 0, "motion": "", "motion_frame": 0.0, "motion_end": -1.0}
-    return {"hitboxes": [h.as_dict(*fx_pos) for h in fx.hitboxes], "hitlag": int(fx.hitlag),
+    """The per-fighter fields that come from the object reader (resting values without one)."""
+    hitboxes = [h.as_dict(*fx_pos) for h in fx.hitboxes] if fx else []
+    fx = fx or FighterExtra(entry=0)
+    return {"hitboxes": hitboxes, "hitlag": int(fx.hitlag),
             "motion": _kinds.motion_name(fx.motion) if fx.motion else "", "motion_frame": float(fx.motion_frame),
-            "motion_end": float(fx.motion_end)}
+            "motion_end": float(fx.motion_end), "shield_hp": float(fx.shield_hp), "shield_max": float(fx.shield_max),
+            "hitstun_frames": float(fx.hitstun_frames), "hit_status": int(fx.hit_status),
+            "ledge_grabs": int(fx.ledge_grabs),
+            "resources": {name: float(fx.work.get(key, 0)) for name, key in RESOURCES.get(character or "", {}).items()}}
 
 
 def relative(items: list[dict], side: int, me: dict, limit: int = 32) -> list[dict]:

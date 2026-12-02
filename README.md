@@ -1,7 +1,7 @@
 # ssbu-gym
 
 A Gymnasium environment and a small competition kit for Super Smash Bros. Ultimate running on the
-[ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) runtime. You write a **policy**; it plays Donkey Kong against
+[ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) runtime. You write a **policy**; it plays your fighter against
 the game's CPU or against someone else's policy. Linux only; MIT licence; no game files are in this repository.
 
 ## Three ways to use it
@@ -59,7 +59,7 @@ a submission. Whose bot it is: `"author"` (any plain text) and an optional `"lin
 
 | | |
 |---|---|
-| Character, stage | **Donkey Kong mirror** (current plan, announced by the organiser), **Final Destination only**, items and hazards off |
+| Character, stage | **any fighter** in `rules.CHARACTERS` (`"character"` in `submission.json`; default Donkey Kong), **Final Destination only**, items and hazards off |
 | Game | **3 stocks, 3 minutes**, whichever comes first (5400 decisions; a decision is 2 game frames; the game waits for your bot) |
 | Who wins a game | more stocks left; equal stocks at the clock: lower damage %; still equal: a draw |
 | Match | several games; a win is 1 point, a draw ½; equal points: the higher tiebreak `damage dealt − taken + 500 × (their deaths − yours)` |
@@ -79,6 +79,7 @@ Details: [`docs/SUBMISSION.md`](docs/SUBMISSION.md).
 |---|---|
 | [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | first submission: `init`, `check`, `submit`, `pack` |
 | [`docs/SUBMISSION.md`](docs/SUBMISSION.md) | the format, state and action reference, limits, scoring, testing |
+| [`docs/STATES.md`](docs/STATES.md) | the generated full state reference: every key and field |
 | [`docs/TRAINING.md`](docs/TRAINING.md) | train on your own machine, export to numpy |
 | [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) | how the game, the state and the pads connect; launching; status and known issues |
 | [`docs/HOSTED.md`](docs/HOSTED.md), [`docs/DOCKER.md`](docs/DOCKER.md) | the hosted runner: using it, hosting it (Docker, Cloudflare tunnel) |

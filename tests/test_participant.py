@@ -194,6 +194,24 @@ class InitTest(Tmp):
         submission._check_action(act)
         self.assertTrue(submission.validate(folder, 30, sandbox=BOX).ok)
 
+    def test_another_character_writes_the_manifest_and_falls_back_to_rushdown(self):
+        lines = []
+        folder = participant.init("mario_bot", self.dir, character="mario", say=lines.append)
+        m = json.load(open(os.path.join(folder, "submission.json")))
+        self.assertEqual(m["character"], "mario")
+        self.assertFalse(os.path.exists(os.path.join(folder, "weights.npz")))   # rushdown, not bc
+        self.assertIn("rushdown", "\n".join(lines))
+
+    def test_an_explicit_bc_with_another_character_is_an_error(self):
+        with self.assertRaises(ValueError):
+            participant.init("link_bot", self.dir, template="bc", character="link")
+
+    def test_an_unknown_character_lists_the_allowed_names(self):
+        with self.assertRaises(ValueError) as cm:
+            participant.init("luigi_bot", self.dir, character="luigi")
+        self.assertIn("donkey", str(cm.exception))
+        self.assertIn("mario", str(cm.exception))
+
     def test_the_rushdown_bot_actually_moves_and_attacks(self):
         folder = participant.init("movesbot", self.dir, "rushdown")
         pol = submission.load_policy(folder)
@@ -210,6 +228,16 @@ class InitTest(Tmp):
             self.assertEqual(arena.main(["init", "clibot", "--author", "me"]), 0)
             self.assertEqual(json.load(open("clibot/submission.json"))["author"], "me")
             self.assertEqual(arena.main(["init", "clibot"]), arena.EXIT_BAD_SETUP)
+        finally:
+            os.chdir(old)
+
+    def test_cli_character(self):
+        old = os.getcwd()
+        os.chdir(self.dir)
+        try:
+            self.assertEqual(arena.main(["init", "pika", "--character", "pikachu"]), 0)
+            self.assertEqual(json.load(open("pika/submission.json"))["character"], "pikachu")
+            self.assertEqual(arena.main(["init", "bad", "--character", "luigi"]), arena.EXIT_BAD_SETUP)
         finally:
             os.chdir(old)
 
@@ -244,6 +272,12 @@ class LintTest(Tmp):
         self.assertIn("stock", warns[0])
         errors, _ = participant.lint(self.make("bad", "def (:\n"))
         self.assertIn("cannot be read as Python", errors[0])
+
+    def test_opponent_controller_input_is_flagged(self):
+        d = self.make("ctrl", self.BASE.replace("return", "b = state['opponent']['buttons']\n        return"))
+        errors, warns = participant.lint(d)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("controller input is hidden" in w for w in warns))
 
     def test_check_explains_a_slow_policy(self):
         d = self.make("slow", "import time\n" + self.BASE.replace("return", "time.sleep(0.4)\n        return"))
