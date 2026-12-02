@@ -134,7 +134,7 @@ RELATIVE_FIELDS: tuple[tuple[str, float], ...] = (
 #: the family, else 0.0.  They keep the recovery-relevant distinctions visible
 #: even for ids that share the OTHER one-hot bucket.
 FAMILY_FLAGS: tuple[tuple[str, tuple[int, ...]], ...] = (
-    ("is_ledge", tuple(sorted(status_kinds.LEDGE_KINDS))),       # 117-123
+    ("is_ledge", tuple(sorted(status_kinds.LEDGE_KINDS))),       # 117-124
     ("is_special", tuple(sorted(status_kinds.SPECIAL_KINDS))),   # 476-479
     ("is_helpless", tuple(sorted(status_kinds.HELPLESS_KINDS))), # 16
     ("is_ko_rebirth", (status_kinds.KO, status_kinds.DEAD_ENTRY,
