@@ -3,7 +3,7 @@
     ssbu-arena manifest write runtime/tournament.json     # the host, once
     ssbu-arena manifest check runtime/tournament.json     # anyone, before a run
 
-It records the game version, the ssbu-recomp commit and the hash of its
+It records the game version, the upstream ssbu-recomp commit and the hash of its
 ``runtime/`` tree (the part this project patches), the hash of the built binary,
 the ``main.elf`` hash (your own dump: contestants must have the same game
 version, which the hash proves without sharing the file), the ssbu-gym version, the Python / numpy / gymnasium versions (a warning if they differ),
@@ -55,6 +55,29 @@ def environment() -> dict:
             "numpy": _version("numpy"), "gymnasium": _version("gymnasium")}
 
 
+def versions() -> dict:
+    """What a bot was made with, written into ``submission.json`` as ``built_with``: this kit, the game, the upstream
+    ssbu-recomp (OpenSmash) commit and the patched ``runtime/`` tree pinned in ``runtime/tournament.json``."""
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "runtime")
+    out = {"ssbu_gym": ssbu_gym.__version__}
+    try:
+        with open(os.path.join(root, "tournament.json")) as f:
+            m = json.load(f)
+        out.update(game=m["game_version"], ssbu_recomp=m["recomp"]["upstream"], runtime=m["recomp"]["runtime_tree"])
+    except (OSError, ValueError, KeyError):
+        pass
+    return out
+
+
+def _upstream() -> str | None:
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "runtime", "BASE")
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
 def _git(recomp: str, *args: str) -> str:
     return subprocess.run(["git", "-C", recomp, *args], capture_output=True, text=True).stdout.strip()
 
@@ -64,12 +87,11 @@ def build(recomp_dir: str | None = None) -> dict:
     elf = os.path.join(r, "build-linux", "binaries", "13.0.4", "main.elf")
     return {
         "format": FORMAT,
-        "ssbu_gym": ssbu_gym.__version__ if hasattr(ssbu_gym, "__version__") else "0",
+        "ssbu_gym": ssbu_gym.__version__,
         "game_version": "13.0.4",
         "main_elf_sha256": _sha(elf),
         "recomp": {
-            "commit": _git(r, "rev-parse", "HEAD"),
-            "branch": _git(r, "rev-parse", "--abbrev-ref", "HEAD"),
+            "upstream": _upstream(),           # the OpenSmash-Ultimate/ssbu-recomp commit the patches go on
             "runtime_tree": _git(r, "rev-parse", "HEAD:runtime"),
             "runtime_dirty": bool(_git(r, "status", "--porcelain", "runtime")),
         },
@@ -91,7 +113,7 @@ def check(manifest: dict, recomp_dir: str | None = None) -> tuple[list[str], lis
         errors.append("main.elf differs: a different game dump than the tournament's")
     if now["recomp"]["runtime_tree"] != manifest["recomp"]["runtime_tree"]:
         errors.append(f"runtime/ is {now['recomp']['runtime_tree'][:10]}, tournament pins "
-                      f"{manifest['recomp']['runtime_tree'][:10]} (commit {manifest['recomp']['commit'][:10]})")
+                      f"{manifest['recomp']['runtime_tree'][:10]} (upstream {str(manifest['recomp'].get('upstream'))[:10]} + runtime/patches)")
     if now["recomp"]["runtime_dirty"]:
         errors.append("runtime/ has uncommitted changes")
     if now["settings"] != manifest["settings"]:

@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 
-from ssbu_gym import rules, state_schema, submission
+from ssbu_gym import manifest as versions_manifest, rules, state_schema, submission
 
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}")
 TEMPLATES = ("bc", "rushdown", "net")
@@ -167,7 +167,8 @@ def init(name: str, dest: str = ".", template: str | None = None, author: str = 
     os.makedirs(folder, exist_ok=True)
     manifest = {"format": submission.FORMAT, "name": folder_name, "version": "0.1.0",
                 "entry": "policy:Policy", "character": character,
-                "requires": ["numpy", "ssbu-gym"], "description": ""}
+                "requires": ["numpy", "ssbu-gym"], "description": "",
+                "built_with": versions_manifest.versions()}
     manifest["author"] = author or "anonymous"          # any plain text; shown in the result
     if linkedin:
         manifest["linkedin"] = linkedin                 # optional
@@ -293,6 +294,15 @@ _EXPLAIN = (
 )
 
 
+def version_warnings(m: dict) -> list[str]:
+    """Where a bot's ``built_with`` differs from this checkout (a warning only: the bot may still be fine)."""
+    now, made = versions_manifest.versions(), m.get("built_with")
+    if not made:
+        return [f"{submission.MANIFEST} has no \"built_with\": add \"built_with\": {json.dumps(now)}"]
+    return [f"built with {k} {str(made.get(k))[:12]}, this checkout has {str(v)[:12]}" for k, v in now.items()
+            if made.get(k) != v]
+
+
 def check(path: str, decisions: int = 200, sandbox: bool | None = None, out=print) -> bool:
     """Run the tournament's validation and the lint; print everything with what to do.  True when it can be submitted."""
     rep = submission.validate(path, decisions, sandbox=sandbox)
@@ -300,6 +310,7 @@ def check(path: str, decisions: int = 200, sandbox: bool | None = None, out=prin
         try:
             directory = submission.extract(path, tmp)
             errors, warns = lint(directory)
+            warns += version_warnings(submission.read_manifest(directory))
         except submission.SubmissionError:                  # validate already said why
             errors, warns = [], []
     out("\n".join(rep.lines()))

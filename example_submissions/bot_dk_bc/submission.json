@@ -9,5 +9,6 @@
     "numpy",
     "ssbu-gym"
   ],
-  "description": "Recurrent policy: behaviour cloning of recorded Donkey Kong play, no reinforcement learning. A modest baseline to beat. Numpy only."
+  "description": "Recurrent policy: behaviour cloning of recorded Donkey Kong play, no reinforcement learning. A modest baseline to beat. Numpy only.",
+  "built_with": {"ssbu_gym": "0.1.0", "game": "13.0.4", "ssbu_recomp": "de221d22f867406b4204dbd580404f603ee19b1a", "runtime": "f1c7e5d4ac735610e81f5f44783a50b2b1652886"}
 }

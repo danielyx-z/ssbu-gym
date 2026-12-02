@@ -29,6 +29,7 @@ my_submission/
 | `description` | no | free text |
 | `character` | no | fighter to play (default `"donkey"`): `donkey`, `mario`, `link`, `samus`, `pikachu`, `robot`, `cloud`, `ganon`, `roy`, `fox`, `sheik`, `rockman`, `snake`, `peach`, `diddy`, `toonlink`, `murabito`, `falco`. `ssbu-arena init NAME --character X` sets it |
 | `requires` | no | packages you import, **pinned** (`"numpy==2.1.3"`): the record of what your bot ran on. `numpy` and `ssbu-gym` are always there; nothing installs packages for you |
+| `built_with` | no | written by `ssbu-arena init`: the `ssbu_gym` version, `game` version, `ssbu_recomp` (OpenSmash upstream commit) and `runtime` (hash of the patched runtime). `check` warns if yours differ from the checkout |
 
 Zip files may hold the files at the top level or inside one folder. Unsafe paths (`../x`) are refused. A submission may be
 at most 200 MB unpacked and 5000 files (a zip that declares more is refused before it is unpacked).

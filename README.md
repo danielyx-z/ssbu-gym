@@ -1,68 +1,95 @@
 # ssbu-gym
 
-Write a bot for Super Smash Bros. Ultimate, test it on a hosted game, then train it for real on your own copy. It runs on the
-open-source [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) runtime. Linux only, MIT licence, no game files
-included.
+Make a bot that plays Super Smash Bros. Ultimate. Your bot is a small Python file: it sees the game state and presses
+buttons. It runs on [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp), and only on Linux.
 
-## Quickstart (no game needed)
+## Quickstart
+
+You don't need the game for this part.
 
 ```bash
-git clone <this repo> && cd ssbu-gym
-./setup.sh                                   # once: makes .venv with numpy and gymnasium
+git clone <repo url> ssbu-gym
+cd ssbu-gym
+./setup.sh
 . .venv/bin/activate
 
-ssbu-arena init mybot --author "Your Name"   # a bot that already plays (--character samus for another fighter)
-ssbu-arena check mybot                       # loads it in the tournament sandbox and tells you what to fix
-ssbu-arena submit mybot                      # one real game on the organiser's runner: result.json + video
-ssbu-arena pack mybot                        # mybot-0.1.0.zip, the file you send in
+ssbu-arena init mybot --author "Your Name"
+ssbu-arena check mybot
+ssbu-arena submit mybot
 ```
 
-`submit` options: `--opponent cpu:9:robot` (CPU level 1 to 9 and fighter), `--seconds 30` (a shorter game), `--hd` (a
-1280x720 video; the default is a small 960x540 one). Results land in `results/<bot>_v_<opponent>/`. A hosted run is a test,
-not a ranking. Details: [`docs/QUICKSTART.md`](docs/QUICKSTART.md), [`docs/HOSTED.md`](docs/HOSTED.md).
+* `init` makes a folder with a bot that already plays. Edit `mybot/policy.py`.
+* `check` tells you if anything is broken.
+* `submit` plays one game on our server and saves the video to `results/`.
 
-## Train on your own game
+When you're happy with it, `ssbu-arena pack mybot` makes the zip you send in.
 
-Real training and evaluation need the game on your machine, built from **your own** dump with ssbu-recomp. No game files are
-shared; the save the menus need is included.
+To play a different fighter, add `--character mario` to `init`.
 
-1. Build [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) from your dump (its `BUILDING_LINUX.md`; one-off, about
-   1.5 hours).
-2. Add this project's runtime patches (seconds, no full rebuild):
+### Submit options
+
+```bash
+ssbu-arena submit mybot --opponent cpu:9:pikachu --seconds 30 --hd
+```
+
+* `--opponent cpu:LEVEL:FIGHTER`: LEVEL is 1 to 9. The default opponent is a level 7 Donkey Kong.
+* `--seconds`: shorter game, 5 to 180. The default is the full 3 minutes.
+* `--hd`: 1280x720 video instead of 960x540.
+
+Fighter names, for `--opponent` and `--character`:
+
+`donkey` `mario` `link` `samus` `pikachu` `robot` `cloud` `ganon` `roy` `fox` `sheik` `rockman` `snake` `peach`
+`diddy` `toonlink` `murabito` `falco`
+
+(`robot` is R.O.B., `rockman` is Mega Man, `murabito` is Villager.)
+
+The server is for testing. Games there don't count for ranking.
+
+## Rules
+
+* Any fighter from the list above
+* Final Destination, no items
+* 3 stocks or 3 minutes
+* Your bot has 250 ms to answer each time
+* You can't see which buttons your opponent is pressing
+
+More: [`docs/SUBMISSION.md`](docs/SUBMISSION.md). Everything your bot can see: [`docs/STATES.md`](docs/STATES.md).
+
+## Running the game yourself
+
+You need this to train a bot. You have to build the game from your own copy of it; we don't share any game files.
+
+1. Build [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) by following its `BUILDING_LINUX.md`. This takes
+   about an hour and a half, once.
+2. Add our patches. This only takes a few seconds:
    ```bash
    export SSBU_RECOMP_DIR=/path/to/ssbu-recomp
-   ssbu-arena runtime apply && ssbu-arena runtime build
+   ssbu-arena runtime apply
+   ssbu-arena runtime build
    ```
-3. Check it: `ssbu-arena doctor`, then `ssbu-arena selfcheck` (one scripted game, verifies every memory read), then
-   `ssbu-arena manifest check runtime/tournament.json` (same game and runtime as the tournament).
-4. Train with `game.make_train_env()` ([`docs/TRAINING.md`](docs/TRAINING.md)), play your bot with
-   `ssbu-arena run mybot --opponent cpu:7 --episodes 4`, and send in the zip from `pack`.
+3. Check that it works:
+   ```bash
+   ssbu-arena doctor
+   ssbu-arena selfcheck
+   ssbu-arena manifest check runtime/tournament.json
+   ```
+4. Play your bot, or train one ([`docs/TRAINING.md`](docs/TRAINING.md)):
+   ```bash
+   ssbu-arena run mybot --opponent cpu:7
+   ```
 
-## Rules in one line
+The save file the game needs is included.
 
-Any of 18 fighters, Final Destination, items off, 3 stocks or 3 minutes, 250 ms per decision, the opponent's controller
-inputs are hidden. Full rules and the state your bot sees: [`docs/SUBMISSION.md`](docs/SUBMISSION.md),
-[`docs/STATES.md`](docs/STATES.md).
+## What's in here
 
-## Documents
-
-| | |
+| Folder | |
 |---|---|
-| [`docs/QUICKSTART.md`](docs/QUICKSTART.md) | first submission |
-| [`docs/SUBMISSION.md`](docs/SUBMISSION.md) | format, state and action, limits, scoring |
-| [`docs/STATES.md`](docs/STATES.md) | every state field (generated) |
-| [`docs/TRAINING.md`](docs/TRAINING.md) | training and exporting to numpy |
-| [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md) | how the game connects, settings, save, troubleshooting |
-| [`docs/HOSTED.md`](docs/HOSTED.md), [`docs/DOCKER.md`](docs/DOCKER.md) | using and hosting the test runner |
+| `example_submissions/` | two bots to learn from: `bot_starter` (simple) and `bot_dk_bc` (a small neural network) |
+| `src/` | the code |
+| `runtime/` | patches for ssbu-recomp, the save file, the tournament versions |
+| `tools/` | small helper scripts |
+| `docs/` | [quickstart](docs/QUICKSTART.md), [submissions](docs/SUBMISSION.md), [training](docs/TRAINING.md), [how it works and troubleshooting](docs/ENVIRONMENT.md), [the server](docs/HOSTED.md), [Docker](docs/DOCKER.md) |
 
-## Layout
+## Licence
 
-```
-src/ssbu_gym/         the package (launch, duel, rules, train, runner, ...)
-example_submissions/  bot_starter, bot_dk_bc
-tools/                run_local.py, train_loop.py, probe_objects.py, gen_*.py, docker_speed.py
-runtime/              patches for ssbu-recomp, the save, tournament.json
-docker/  tests/  docs/
-```
-
-Needs Linux (kernel 6.7+ for the sandbox, `/dev/shm`, X11) and Python 3.10+.
+MIT, except the patches in `runtime/patches/`, which are GPL v3 like ssbu-recomp ([`runtime/LICENSE`](runtime/LICENSE)).

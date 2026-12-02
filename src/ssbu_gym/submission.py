@@ -39,7 +39,7 @@ FORMAT = "ssbu-submission-v1"
 MANIFEST = "submission.json"
 MANIFEST_KEYS = {"format": str, "name": str, "version": str, "entry": str}
 OPTIONAL_KEYS = {"author": str, "linkedin": str, "character": str, "requires": list,
-                 "description": str}
+                 "description": str, "built_with": dict}
 MAX_AUTHOR_CHARS = 100
 #: Per-decision wall-clock budget the tournament uses (seconds).  A decision is
 #: 2 game frames = 1/30 s of game time, but the game waits for the policy.

@@ -1,11 +1,10 @@
 {
  "format": "ssbu-manifest-v1",
- "ssbu_gym": "0.1.0.dev0",
+ "ssbu_gym": "0.1.0",
  "game_version": "13.0.4",
  "main_elf_sha256": "251d7431d7426aebb570745aabb93bb4072118d39d5f5d8d3fbb404dcd390a0a",
  "recomp": {
-  "commit": "5f3008846fedd8928d55f6db3476534044ff6724",
-  "branch": "rl-runtime",
+  "upstream": "de221d22f867406b4204dbd580404f603ee19b1a",
   "runtime_tree": "f1c7e5d4ac735610e81f5f44783a50b2b1652886",
   "runtime_dirty": false
  },

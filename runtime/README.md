@@ -1,5 +1,8 @@
 # The RL runtime patches
 
+**Licence:** the files in `patches/` modify ssbu-recomp, which is GPL version 3, so they are GPL version 3 too
+([`LICENSE`](LICENSE)). The rest of ssbu-gym is MIT.
+
 `ssbu-gym` drives the game through hooks that upstream [`ssbu-recomp`](https://github.com/OpenSmash-Ultimate/ssbu-recomp)
 does not have. They are in `patches/` as a `git am` series made against the upstream commit in `BASE`. They contain
 **no game code or assets**, only changes to the runtime's C sources.
