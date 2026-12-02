@@ -1,6 +1,6 @@
 """Find out which weapon/item kinds a character makes (and map new ones).
 
-    python examples/probe_objects.py pikachu [donkey]
+    python examples/scripts/probe_objects.py pikachu [donkey]
 
 Player 1 (the character) runs through B, side-B, down-B, jabs, tilts and smashes against an idle
 player 2.  Prints every projectile/item kind that appeared: its pool, owner, first position,

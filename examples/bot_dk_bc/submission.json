@@ -1,6 +1,6 @@
 {
   "format": "ssbu-submission-v1",
-  "name": "dk-bc",
+  "name": "bot_dk_bc",
   "version": "1.0.0",
   "author": "ssbu-gym examples",
   "entry": "policy:Policy",

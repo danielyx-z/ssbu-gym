@@ -26,7 +26,7 @@ TEMPLATES = ("bc", "rushdown", "net")
 DEFAULT_TEMPLATE = "bc"
 #: the repository's examples/ folder (run from a clone: ./ssbu-arena)
 EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "examples")
-BC_FILES = ("policy.py", "weights.npz")                 # examples/dk_bc; its test reference is tests/fixtures/dk_bc_golden.npz
+BC_FILES = ("policy.py", "weights.npz")                 # examples/bot_dk_bc; its test reference is tests/fixtures/dk_bc_golden.npz
 
 # ---------------------------------------------------------------------------
 # templates
@@ -106,7 +106,7 @@ class Policy:
 '''
 
 BC_NOTE = """
-This folder started as the project's first behavioural clone of recorded Donkey Kong play (`examples/dk_bc`): a
+This folder started as the project's first behavioural clone of recorded Donkey Kong play (`examples/bot_dk_bc`): a
 small recurrent network, numpy only. It moves, attacks and recovers like the recordings and loses to the level-7 CPU
 more often than not. It is a **baseline to beat**, not a strong player. Ways to beat it: change `act()` in `policy.py`
 (wrap the network and override it where you know it plays badly), or train your own network and replace
@@ -136,7 +136,7 @@ def init(name: str, dest: str = ".", template: str | None = None, author: str = 
          linkedin: str = "", character: str = "donkey", say=print) -> str:
     """Create ``dest/name`` with a manifest and a policy that passes ``check``.  Returns the folder.
 
-    Templates: ``bc`` (default) the behavioural-cloned Donkey Kong policy of ``examples/dk_bc``;
+    Templates: ``bc`` (default) the behavioural-cloned Donkey Kong policy of ``examples/bot_dk_bc``;
     ``rushdown`` a short hand-written bot; ``net`` a numpy network skeleton with placeholder weights.
     ``character`` is any name in :data:`ssbu_gym.rules.CHARACTERS`.  The ``bc`` network was trained as
     Donkey Kong, so another character with the default template falls back to ``rushdown``; asking for
@@ -160,7 +160,7 @@ def init(name: str, dest: str = ".", template: str | None = None, author: str = 
     folder = os.path.join(dest, folder_name)
     if os.path.exists(folder) and os.listdir(folder):
         raise FileExistsError(f"{folder} already exists and is not empty; pick another name")
-    source = os.path.join(EXAMPLES, "dk_bc")
+    source = os.path.join(EXAMPLES, "bot_dk_bc")
     if template == "bc" and not all(os.path.isfile(os.path.join(source, f)) for f in BC_FILES):
         raise FileNotFoundError(f"the behavioural-clone template is in {source}, which is missing: install from a "
                                 "clone of the repository (./ssbu-arena), or use --template rushdown")

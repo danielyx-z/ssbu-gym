@@ -29,7 +29,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:       # you (player 1) aga
     env.close()
 ```
 
-`examples/train_loop.py` is this loop with a few episodes.
+`examples/scripts/train_loop.py` is this loop with a few episodes.
 
 `make_train_env` is the environment to use for the tournament. `info["state"]` is exactly the dict a submission's
 `act(state)` receives at the next decision (`self`/`opponent`, `projectiles`, `score`, `time_left`, ...); `obs` is
@@ -116,7 +116,7 @@ nn.export(model, "mybot/weights.npz", obs_mean=obs_mean, obs_std=obs_std)
 `nn.export` imports torch only there; it saves float tensors as float32 and any extra arrays under their names.
 `ssbu-arena init mybot --template net` makes a `policy.py` that loads `weights.npz` (`out = nn.mlp(w, "net", (obs - mean) / std)`;
 12 button logits, 2 stick, 2 c-stick). `ssbu_gym.nn` has `mlp`, `gru_step`, `gru_last`, `softmax` and `categorical`; they
-follow torch's `nn.Linear`/`nn.Sequential`/`nn.GRU` closely. `examples/dk_bc/policy.py` is a complete recurrent example.
+follow torch's `nn.Linear`/`nn.Sequential`/`nn.GRU` closely. `examples/bot_dk_bc/policy.py` is a complete recurrent example.
 
 Then:
 

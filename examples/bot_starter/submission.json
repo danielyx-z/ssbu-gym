@@ -1,6 +1,6 @@
 {
   "format": "ssbu-submission-v1",
-  "name": "starter-rushdown",
+  "name": "bot_starter",
   "version": "1.0.0",
   "author": "ssbu-gym examples",
   "entry": "policy:Policy",

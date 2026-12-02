@@ -111,12 +111,11 @@ purpose: with the real rule the game ends the fight itself and the reset between
 
 ## Examples
 
-* `examples/starter/`: a short hand-written bot. Copy it and edit.
-* `examples/dk_bc/`: a behaviour-cloned recurrent policy (numpy only); a baseline to beat.
-* `examples/dk_rl_ppo_b1/`: a PPO-trained policy; a stronger example.
-* `examples/train_loop.py`: a minimal `make_train_env` loop with random actions.
-* `examples/run_local.py <bot> [other bot]`: one game on the real game.
-* `examples/probe_objects.py <character>`: lists the projectile kinds a character makes.
+* `examples/bot_starter/`: a short hand-written bot. Copy it and edit.
+* `examples/bot_dk_bc/`: a behaviour-cloned recurrent policy (numpy only); a baseline to beat.
+* `examples/scripts/train_loop.py`: a minimal `make_train_env` loop with random actions.
+* `examples/scripts/run_local.py <bot> [other bot]`: one game on the real game.
+* `examples/scripts/probe_objects.py <character>`: lists the projectile kinds a character makes.
 
 ## Layout
 

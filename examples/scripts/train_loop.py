@@ -1,6 +1,6 @@
 """A minimal training loop: random actions against the CPU on the real game.
 
-    python examples/train_loop.py
+    python examples/scripts/train_loop.py
 
 Needs the game built (see docs/TRAINING.md).  ``info["state"]`` is the same dict a
 submission's ``act(state)`` gets in the tournament, so a policy can be written against

@@ -29,7 +29,7 @@ docker compose -f docker/docker-compose.yml up --build -d
 docker compose -f docker/docker-compose.yml logs -f runner      # the runner logs to stderr
 curl http://127.0.0.1:8080/healthz
 docker compose -f docker/docker-compose.yml exec runner ssbu-arena doctor
-ssbu-arena submit examples/starter --server http://127.0.0.1:8080
+ssbu-arena submit examples/bot_starter --server http://127.0.0.1:8080
 ```
 
 Compose reads `docker/.env` by itself, so none of this needs `export`s and nothing is kept outside this folder. All paths must be

@@ -15,7 +15,7 @@ ssbu-arena pack mybot
 That is the loop. `check` runs your bot in the same sandbox as the tournament. `pack` checks again and builds
 `mybot-0.1.0.zip`: send that file in.
 
-`init` starts from the project's behavioural-cloned Donkey Kong bot (`examples/dk_bc`). For another fighter,
+`init` starts from the project's behavioural-cloned Donkey Kong bot (`examples/bot_dk_bc`). For another fighter,
 `ssbu-arena init mybot --character samus` uses the short `rushdown` template (the clone is Donkey Kong only). Prefer to
 start from nothing? `--template rushdown` is a 20-line hand-written bot to edit; `--template net` is a skeleton that loads
 your own numpy network.

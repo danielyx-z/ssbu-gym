@@ -34,3 +34,13 @@ class SaveRestoreTest(unittest.TestCase):
             open(target, "wb").write(b"mine")
             self.restore(target, {"SSBU_SAVE_BACKUP": ""})
             self.assertEqual(open(target, "rb").read(), b"mine")
+
+
+class RefuseSecondGameTest(unittest.TestCase):
+    def test_start_refuses_while_another_game_runs(self):
+        game = launch.Game.__new__(launch.Game)
+        game._game = None
+        with mock.patch.object(launch, "game_pids", return_value=[4242]):
+            with self.assertRaises(launch.LaunchError) as cm:
+                game.start()
+        self.assertIn("already running", str(cm.exception))

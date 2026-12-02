@@ -20,7 +20,7 @@ from unittest import mock
 from ssbu_gym import arena, duel as duel_mod, participant, record, runner, runner_client, sandbox, server, submission
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STARTER = os.path.join(ROOT, "examples", "starter")
+STARTER = os.path.join(ROOT, "examples", "bot_starter")
 OK, WHY = sandbox.available()
 NEEDS_SANDBOX = unittest.skipUnless(OK, f"sandbox unavailable: {WHY}")
 GOOD = {"format": "ssbu-submission-v1", "name": "t", "version": "1", "entry": "policy:Policy"}
@@ -1040,7 +1040,7 @@ class FullStackTest(unittest.TestCase):
         res = json.load(open(os.path.join(out, "result.json")))
         self.assertEqual(res["format"], arena.RESULT_FORMAT)
         self.assertTrue(res["hosted"]["video"])
-        self.assertEqual(res["competitors"]["a"]["name"], "starter-rushdown")
+        self.assertEqual(res["competitors"]["a"]["name"], "bot_starter")
         self.assertEqual(open(os.path.join(out, "video.mp4"), "rb").read(), VIDEO)
         self.assertIn("game 1:", text)
         self.assertIn("games: you 0", text)

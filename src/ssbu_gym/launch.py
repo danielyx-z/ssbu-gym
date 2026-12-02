@@ -455,6 +455,10 @@ class Game:
                 menu_timeout = float(os.environ.get("SSBU_MENU_TIMEOUT", "120"))
             except ValueError:
                 raise LaunchError("SSBU_MENU_TIMEOUT must be a number of seconds") from None
+        others = [p for p in game_pids() if not (self._game is not None and p == self._game_pid())]
+        if others:
+            raise LaunchError(f"a game is already running on this machine (pid {others[0]}): not starting a second one, "
+                              "which would stop it (the games share /dev/shm). Finish it, or stop it with: pkill -x ssbu_native")
         last = "no attempt"
         for n in range(1, attempts + 1):
             self.log(f"launch attempt {n}/{attempts}")
@@ -491,6 +495,10 @@ class Game:
             self.log(f"attempt {n} failed: {last}")
         self.stop()
         raise LaunchError(f"could not start a fight after {attempts} attempts: {last}")
+
+    def _game_pid(self) -> int | None:
+        pids = game_pids()
+        return pids[0] if pids else None
 
     def _first_parked(self) -> bool:
         """With ``SSBU_RL_FIRST_PARK`` the runtime holds the first fight at its ready-go edge until the first reset: nothing moves
