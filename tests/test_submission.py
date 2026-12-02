@@ -112,10 +112,10 @@ class ValidateTest(Tmp):
         self.assertTrue(submission.validate(self.make(code=code), decisions=5).ok)
 
     def test_an_unknown_character_is_refused_with_the_allowed_names(self):
-        rep = submission.validate(self.make({**GOOD, "character": "luigi"}), decisions=5)
+        rep = submission.validate(self.make({**GOOD, "character": "pickel"}), decisions=5)
         self.assertFalse(rep.ok)
         text = " ".join(rep.errors)
-        self.assertIn("luigi", text)
+        self.assertIn("pickel", text)
         for name in rules.CHARACTERS:
             self.assertIn(name, text)
 

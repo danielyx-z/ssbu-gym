@@ -119,11 +119,17 @@ CMD_NONE = 0
 CMD_SET_SEED = 1
 CMD_SET_PAD = 2
 CMD_CLEAR_PAD = 3
+CMD_PLACE = 5                          # set state, see ssbu_gym.set_state
+CMD_CLEAR_PLACE = 6
+CMD_PLACE_SPEED = 8
 CMD_NAMES = {
     CMD_NONE: "none",
     CMD_SET_SEED: "set_seed",
     CMD_SET_PAD: "set_pad",
     CMD_CLEAR_PAD: "clear_pad",
+    CMD_PLACE: "place",
+    CMD_CLEAR_PLACE: "clear_place",
+    CMD_PLACE_SPEED: "place_speed",
 }
 
 # ``set_pad`` arg1 is fed straight to the synthetic XInput pad in the runtime

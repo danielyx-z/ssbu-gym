@@ -150,7 +150,7 @@ class ResetSeedTest(unittest.TestCase):
         env._lockstep = True
         env._lock_seed = 0
         seen = []
-        with mock.patch.object(env, "_reset_lockstep", lambda t0: seen.append(env._lock_seed) or ({}, {})):
+        with mock.patch.object(env, "_reset_lockstep", lambda t0, placed=None: seen.append(env._lock_seed) or ({}, {})):
             env.reset(seed=7)
             env.reset(seed=None)           # no seed given: keep the last one
             env.reset(seed=9)

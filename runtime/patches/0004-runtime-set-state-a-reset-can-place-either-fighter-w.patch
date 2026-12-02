@@ -1,0 +1,189 @@
+From 310d18ff8981e6b019cd6318e18f21af886de847 Mon Sep 17 00:00:00 2001
+From: danielyxz <danielyxz@users.noreply.invalid>
+Date: Wed, 2 Dec 2026 14:31:15 -0700
+Subject: [PATCH] runtime: set state, a reset can place either fighter with a
+ damage and a speed (commands 5, 6, 8)
+
+---
+ docs/RL_RUNTIME.md   | 10 ++++++
+ runtime/debug_mode.c | 78 +++++++++++++++++++++++++++++++++++++-------
+ 2 files changed, 77 insertions(+), 11 deletions(-)
+
+diff --git a/docs/RL_RUNTIME.md b/docs/RL_RUNTIME.md
+index 69f6733..b076cdd 100644
+--- a/docs/RL_RUNTIME.md
++++ b/docs/RL_RUNTIME.md
+@@ -42,3 +42,13 @@ decision, states and actions. The fifth launch, the first after a rebuild with a
+ status change and one 1.2 % hit tick at decision 499 to 705; a timing-dependent race that this does not remove is the suspect.
+ The seed matters: two seeds play differently after the first hit. A CPU opponent keeps AI state between rematches and is not
+ reproducible. Without `SSBU_PAD_FROM_CTL` the pad is still cached once per millisecond, so input timing depends on the wall clock.
++
++## Set state
++
++Commands sent before a reset choose where that one reset puts each fighter. Floats are passed as their bits.
++
++| cmd | arg0 | arg1 | arg2 | arg3 |
++|---|---|---|---|---|
++| 5 place | x | y | damage % | 1 helpless fall, 2 slot, 4 airborne, 8 facing given, 16 faces right |
++| 8 speed | vx | vy | | slot (a placed fighter; units per frame, applied 2 frames after the reset) |
++| 6 clear | | | | |
+diff --git a/runtime/debug_mode.c b/runtime/debug_mode.c
+index 0bb5b7a..a6e608b 100644
+--- a/runtime/debug_mode.c
++++ b/runtime/debug_mode.c
+@@ -134,6 +134,15 @@ static float g_rl_spawn[2][3]; static int g_rl_spawn_ok, g_rl_last_go;
+ #define RL_SET_POS   0x710206aea0ull                     /* PostureModule__set_pos_impl(accessor, const Vector3f*) */
+ #define RL_INIT_DMG  0x710200b6b0ull                     /* DamageModule__init_damage_impl(accessor, float) */
+ #define RL_CLEAR_SPD 0x7102043990ull                     /* KineticModule__clear_speed_all_impl(accessor) */
++#define RL_ADD_SPEED 0x7102043b30ull                     /* KineticModule__add_speed_impl(accessor, const Vector3f&) */
++/* set state: where the NEXT rematch puts each fighter instead of on its spawn at 0 %.  One-shot per reset.
++ * cmd 5 place: a0 x, a1 y, a2 damage (float bits), a3 flags: 1 helpless fall, 2 slot, 4 airborne, 8 facing given, 16 faces right
++ * cmd 8 speed: a0 vx, a1 vy (float bits, units per frame), a3 slot; only for a placed, airborne fighter
++ * cmd 6 clear: forget both */
++typedef struct { int on, vel; uint32_t flags; float x, y, damage, vx, vy; } RlPlace;
++static RlPlace g_rl_place[2];                             /* waiting for a reset */
++static RlPlace g_rl_placed[2];                            /* what the last reset used (settle and speed read it) */
++static int g_rl_vel_wait;                                 /* frames until the speeds are applied */
+ #define RL_SET_LR    0x710206af20ull                     /* PostureModule__set_lr_impl(accessor, float lr): +1 faces right */
+ #define RL_CHG_STATUS 0x71020876c0ull                    /* StatusModule__change_status_request_impl(accessor, int kind, bool): queued, consumed by the fighter's own next update (the _force variant froze the fighters) */
+ static int rl_init(void) {
+@@ -247,6 +256,13 @@ static void rl_capture_spawn(void) {
+            g_rl_spawn[1][0], g_rl_spawn[1][1], g_rl_spawn[1][2]);
+     fflush(stdout);
+ }
++static uint32_t rl_place_status(const RlPlace *p) {      /* 0 WAIT, 14 fall, 16 helpless fall */
++    return !p->on ? 0u : (p->flags & 1u) ? 16u : (p->flags & 4u) ? 14u : 0u;
++}
++static float rl_place_lr(const RlPlace *p, float x) {
++    if (p->on && (p->flags & 8u)) return (p->flags & 16u) ? 1.0f : -1.0f;
++    return x < 0.0f ? 1.0f : -1.0f;
++}
+ static void rl_reset_fighters(void) {                     /* the rematch entry re-arms the match but keeps the fighters' state */
+     uint64_t vec = (uint64_t)(uintptr_t)g_rl_stack + 0x2000;
+     for (int i = 0; i < 2; i++) {
+@@ -261,26 +277,32 @@ static void rl_reset_fighters(void) {                     /* the rematch entry r
+                 Ctx c; memset(&c, 0, sizeof c);
+                 c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
+                 c.tpidr = g_rl_tpidr;
+-                c.x[0] = acc; c.x[1] = 0; c.x[2] = 1;
++                c.x[0] = acc; c.x[1] = rl_place_status(&g_rl_place[i]); c.x[2] = 1;
+                 call_guest(&c, GA(RL_CHG_STATUS));
+-                printf("debug reset: fighter %d -> WAIT (entry %llx)\n", i, (unsigned long long)RL_CHG_STATUS);
++                printf("debug reset: fighter %d -> status %u (entry %llx)\n", i, rl_place_status(&g_rl_place[i]), (unsigned long long)RL_CHG_STATUS);
+                 fflush(stdout);
+             }
+         }
+-        rl_invoke_f(RL_INIT_DMG, acc, 0.0f, "damage -> 0");
++        rl_invoke_f(RL_INIT_DMG, acc, g_rl_place[i].on ? g_rl_place[i].damage : 0.0f, "damage");
+         rl_invoke(RL_CLEAR_SPD, acc, "clear speed");
+         if (g_rl_spawn_ok) {                              /* PostureModule__set_pos: x0 accessor, x1 &Vector3f */
+             Ctx c; memset(&c, 0, sizeof c);
+             c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
+             c.tpidr = g_rl_tpidr;
+             c.x[0] = acc; c.x[1] = vec;
+-            for (int k = 0; k < 3; k++) { float f = g_rl_spawn[i][k]; uint32_t u; memcpy(&u, &f, 4); wr32(vec + 4ull * (uint64_t)k, u); }
++            float at[3] = { g_rl_spawn[i][0], g_rl_spawn[i][1], g_rl_spawn[i][2] };
++            if (g_rl_place[i].on) { at[0] = g_rl_place[i].x; at[1] = g_rl_place[i].y; }
++            for (int k = 0; k < 3; k++) { uint32_t u; memcpy(&u, &at[k], 4); wr32(vec + 4ull * (uint64_t)k, u); }
+             call_guest(&c, GA(RL_SET_POS));
+-            rl_invoke_f(RL_SET_LR, acc, g_rl_spawn[i][0] < 0.0f ? 1.0f : -1.0f, "face the centre");   /* the rematch keeps the old facing */
+-            printf("debug reset: fighter %d -> spawn (entry %llx, acc %llx)\n", i, (unsigned long long)RL_SET_POS, (unsigned long long)acc);
++            rl_invoke_f(RL_SET_LR, acc, rl_place_lr(&g_rl_place[i], at[0]), "face");   /* the rematch keeps the old facing */
++            printf("debug reset: fighter %d -> (%g, %g) %s\n", i, at[0], at[1], g_rl_place[i].on ? "placed" : "spawn");
+             fflush(stdout);
+         }
+     }
++    memcpy(g_rl_placed, g_rl_place, sizeof g_rl_placed);
++    memset(g_rl_place, 0, sizeof g_rl_place);             /* one-shot */
++    /* a status change resets the kinetic energies, so the speed goes in a frame or two later (after the settle step) */
++    g_rl_vel_wait = (g_rl_placed[0].vel || g_rl_placed[1].vel) ? 2 : 0;
+ }
+ static uint32_t g_rl_want;
+ static int g_rl_stage, g_rl_wait;                          /* stage 1: the match was ended, waiting for result mode */
+@@ -445,6 +467,23 @@ static void rl_det_entry1(long long frame) {
+     for (int k = 0; k < 4; k++) wr32(b + 20 + 4ull * (uint64_t)k, w[k]);
+     wr32(b + 20 + 16, 0);
+ }
++static void rl_apply_speed(void) {
++    uint64_t vec = (uint64_t)(uintptr_t)g_rl_stack + 0x2000;
++    for (int i = 0; i < 2; i++) {
++        uint64_t acc = rl_acc(i);
++        if (!g_rl_placed[i].vel || !acc) continue;
++        /* the game takes the speed relative to the facing: turn x back into stage coordinates */
++        float v[3] = { g_rl_placed[i].vx * rl_place_lr(&g_rl_placed[i], g_rl_placed[i].x), g_rl_placed[i].vy, 0.0f };
++        rl_invoke(RL_CLEAR_SPD, acc, "set state: clear speed");
++        for (int k = 0; k < 3; k++) { uint32_t u; memcpy(&u, &v[k], 4); wr32(vec + 4ull * (uint64_t)k, u); }
++        Ctx c; memset(&c, 0, sizeof c);
++        c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
++        c.tpidr = g_rl_tpidr;
++        c.x[0] = acc; c.x[1] = vec;
++        call_guest(&c, GA(RL_ADD_SPEED));
++        printf("debug reset: fighter %d speed (%g, %g)\n", i, v[0], v[1]); fflush(stdout);
++    }
++}
+ static int g_rl_det_post;                                    /* bit 2: frames until rl_det_settle */
+ static void rl_det_settle(void) {
+     if (!g_rl_spawn_ok) return;
+@@ -452,12 +491,13 @@ static void rl_det_settle(void) {
+     for (int i = 0; i < 2; i++) {
+         uint64_t acc = rl_acc(i), st = acc ? sr64(acc + 0x40) : 0;
+         uint32_t kind = 0xffffffffu;
+-        int wait = st && rl_u32(st + 0x98, &kind) && kind == 0;
++        const RlPlace *pl = &g_rl_placed[i];
++        int wait = st && rl_u32(st + 0x98, &kind) && kind == rl_place_status(pl);
+         if (!wait && acc) {                                        /* the rematch left a special/fall/hit: force WAIT */
+             Ctx c; memset(&c, 0, sizeof c);
+             c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
+             c.tpidr = g_rl_tpidr;
+-            c.x[0] = acc; c.x[1] = 0; c.x[2] = 1;
++            c.x[0] = acc; c.x[1] = rl_place_status(pl); c.x[2] = 1;
+             call_guest(&c, GA(RL_CHG_STATUS));
+         }
+         if (!acc) continue;
+@@ -466,9 +506,11 @@ static void rl_det_settle(void) {
+         c.x[31] = (uint64_t)(uintptr_t)g_rl_stack + 0x100000 - 0x100;
+         c.tpidr = g_rl_tpidr;
+         c.x[0] = acc; c.x[1] = vec;
+-        for (int k = 0; k < 3; k++) { uint32_t u; memcpy(&u, &g_rl_spawn[i][k], 4); wr32(vec + 4ull * (uint64_t)k, u); }
++        float at[3] = { g_rl_spawn[i][0], g_rl_spawn[i][1], g_rl_spawn[i][2] };
++        if (pl->on) { at[0] = pl->x; at[1] = pl->y; }
++        for (int k = 0; k < 3; k++) { uint32_t u; memcpy(&u, &at[k], 4); wr32(vec + 4ull * (uint64_t)k, u); }
+         call_guest(&c, GA(RL_SET_POS));
+-        rl_invoke_f(RL_SET_LR, acc, g_rl_spawn[i][0] < 0.0f ? 1.0f : -1.0f, "settle: face the centre");
++        rl_invoke_f(RL_SET_LR, acc, rl_place_lr(pl, at[0]), "settle: face");
+     }
+ }
+ /* ---- two-player synthetic pads (/dev/shm/ssbu_pads.bin, SSBP v1) ----
+@@ -557,6 +599,19 @@ static void rl_handle_command(void) {
+             g_rl_pad_on = 1;
+             break;
+         case 3: g_rl_pad_on = 0; break;
++        case 5: {
++            RlPlace *q = &g_rl_place[(a3 >> 1) & 1];
++            memset(q, 0, sizeof *q);
++            memcpy(&q->x, &a0, 4); memcpy(&q->y, &a1, 4); memcpy(&q->damage, &a2, 4);
++            q->flags = a3; q->on = 1;
++            break;
++        }
++        case 6: memset(g_rl_place, 0, sizeof g_rl_place); break;
++        case 8: {
++            RlPlace *q = &g_rl_place[a3 & 1];
++            if (q->on) { memcpy(&q->vx, &a0, 4); memcpy(&q->vy, &a1, 4); q->vel = 1; }
++            break;
++        }
+         default: break;
+     }
+     g_rl_ctl->cmd_ack = seq; MemoryBarrier();
+@@ -691,10 +746,11 @@ static void rl_poll(long long frame) {                      /* once per presente
+     if (!rl_init() || !g_rl_ctl) return;
+     rl_det_entry1(frame);
+     if (g_rl_det_post > 0 && --g_rl_det_post == 0) rl_det_settle();      /* deterministic reset bit 2 */
++    if (g_rl_vel_wait > 0 && --g_rl_vel_wait == 0) rl_apply_speed();      /* set state */
+     {   /* the spawn positions of this match, read at its first ready-go (the fighters stand there then) */
+         uint64_t impl = rl_impl(); uint8_t go = 0;
+         int on = impl && safe_read(impl + 0xd2, &go, 1) && go;
+-        if (on && !g_rl_last_go) rl_capture_spawn();
++        if (on && !g_rl_last_go && !g_rl_spawn_ok) rl_capture_spawn();   /* once: later resets may place fighters */
+         g_rl_last_go = on;
+     }
+     if (g_rl_stage == 0) {

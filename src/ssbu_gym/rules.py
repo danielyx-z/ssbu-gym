@@ -42,10 +42,16 @@ GAME_STEPS = MATCH_MINUTES * 60 * DECISIONS_PER_SECOND
 #: Game frames in a full game (10800).
 GAME_FRAMES = GAME_STEPS * FRAME_SKIP
 
-#: Internal names of the fighters the game was checked with.  A contestant may name any of them in
-#: ``submission.json`` ("character"); the two players may differ.  ``launch.solo_match`` takes the same names.
-CHARACTERS = ("donkey", "mario", "link", "samus", "pikachu", "robot", "cloud", "ganon", "roy", "fox", "sheik",
-              "rockman", "snake", "peach", "diddy", "toonlink", "murabito", "falco")
+#: Internal names of the fighters a contestant may name in ``submission.json`` ("character"); the two players may
+#: differ.  ``launch.solo_match`` takes the same names.  Every fighter that is not DLC, except Ice Climbers, Pokemon
+#: Trainer and the Mii Fighters (more than one body, or set up per player).
+CHARACTERS = tuple((
+    "mario donkey link samus samusd yoshi kirby fox pikachu luigi ness captain purin peach daisy koopa "
+    "sheik zelda mariod pichu falco marth lucina younglink ganon mewtwo roy chrom gamewatch metaknight "
+    "pit pitb szerosuit wario snake ike diddy lucas sonic dedede pikmin lucario robot toonlink wolf "
+    "murabito rockman wiifit rosetta littlemac gekkouga palutena pacman reflet shulk koopajr duckhunt ryu "
+    "ken cloud kamui bayonetta inkling ridley simon richter krool shizue gaogaen"
+).split())
 
 #: Tiebreak score: points per stock taken / lost.
 DEATH_WEIGHT = 500.0

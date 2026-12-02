@@ -98,18 +98,34 @@ class TrainEnv(gym.Env):
 
     # -- gym-like -------------------------------------------------------
     def reset(self, *, seed: int | None = None, options: dict | None = None):
-        """Start a fresh game; return ``(state["obs"], info)`` with ``info["state"]``."""
+        """Start a fresh game; return ``(state["obs"], info)`` with ``info["state"]``.
+
+        ``options={"set_state": {"self": spec, "opponent": spec}}`` places either fighter, see
+        :mod:`ssbu_gym.set_state`.
+        """
         super().reset(seed=seed)
         if self.game.worn_out():
             self._close_duel()
             self.game.restart()
         if self._duel is None:
             self._duel = self._make_duel()
-        _, info = self._duel.reset(seed=self.seed if seed is None else int(seed))
+        _, info = self._duel.reset(seed=self.seed if seed is None else int(seed),
+                                   **self._duel_options(options))
         self._state = self._duel.state(0)
         info = dict(info)
         info["state"] = self._state
         return self._obs(self._state), info
+
+    @staticmethod
+    def _duel_options(options: dict | None) -> dict:
+        """``"self"`` / ``"opponent"`` as the Duel's sides (the learner is player 1)."""
+        if not options or options.get("set_state") is None:
+            return {}
+        sides = {"self": 0, "opponent": 1}
+        spec = options["set_state"]
+        if set(spec) - set(sides):
+            raise ValueError('set_state: the keys are "self" and "opponent"')
+        return {"options": {"set_state": {sides[k]: v for k, v in spec.items()}}}
 
     def step(self, action: Any):
         """One Duel decision; the returned state is the next decision's ``act`` state."""

@@ -7,43 +7,87 @@ buttons. It runs on [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-rec
 
 You don't need the game for this part.
 
+**1. Get the code**
+
 ```bash
 git clone https://github.com/danielyx-z/ssbu-gym.git
 cd ssbu-gym
 ./setup.sh
 . .venv/bin/activate
-
-ssbu-arena init mybot --author "Your Name"
-ssbu-arena check mybot
-ssbu-arena submit mybot
 ```
 
-* `init` makes a folder with a bot that already plays. Edit `mybot/policy.py`.
-* `check` tells you if anything is broken.
-* `submit` plays one game on our server and saves the video to `results/`.
+**2. Make a bot**
 
-When you're happy with it, `ssbu-arena pack mybot` makes the zip you send in.
+```bash
+ssbu-arena init mybot --author "Your Name"
+```
 
-To play a different fighter, add `--character mario` to `init`.
+This creates a new folder called `mybot/`. That folder is your bot (name it whatever you like):
 
-### Submit options
+```
+mybot/
+  policy.py         your code: it gets the game state and returns the buttons to press
+  submission.json   your name, the bot's name and which fighter it plays
+```
+
+It already plays as it is. Edit `policy.py` to make it better. It plays Donkey Kong unless you add `--character`, for
+example `--character mario`.
+
+**3. Try it**
+
+```bash
+ssbu-arena check mybot     # tells you if anything is broken
+ssbu-arena submit mybot    # plays one game on our server and saves the video in results/
+```
+
+**4. Send it in**
+
+```bash
+ssbu-arena pack mybot      # makes the zip file you hand in
+```
+
+### Options for `submit`
 
 ```bash
 ssbu-arena submit mybot --opponent cpu:9:pikachu --seconds 30 --hd
 ```
 
-* `--opponent cpu:LEVEL:FIGHTER`: LEVEL is 1 to 9. The default opponent is a level 7 Donkey Kong.
-* `--seconds`: shorter game, 5 to 180. The default is the full 3 minutes.
+* `--opponent cpu:LEVEL:FIGHTER`: LEVEL is 1 to 9. The default is a level 7 Donkey Kong.
+* `--seconds`: a shorter game, 5 to 180. The default is the full 3 minutes.
 * `--hd`: 1280x720 video instead of 960x540.
 
-Fighter names, for `--opponent` and `--character`:
-
-`donkey` `mario` `link` `samus` `pikachu` `robot` `cloud` `ganon` `roy` `fox` `sheik` `rockman` `snake` `peach`
-`diddy` `toonlink` `murabito` `falco`
-
-(`robot` is R.O.B., `rockman` is Mega Man, `murabito` is Villager.)
-
 The server is for testing. Games there don't count for ranking.
+
+## Fighters
+
+Any fighter that isn't DLC, except Ice Climbers, Pokémon Trainer and the Mii Fighters. Use the name in `code style` for
+`--character` and `--opponent`.
+
+| | | |
+|---|---|---|
+| Bayonetta `bayonetta` | Bowser `koopa` | Bowser Jr. `koopajr` |
+| Captain Falcon `captain` | Chrom `chrom` | Cloud `cloud` |
+| Corrin `kamui` | Daisy `daisy` | Dark Pit `pitb` |
+| Dark Samus `samusd` | Diddy Kong `diddy` | Donkey Kong `donkey` |
+| Dr. Mario `mariod` | Duck Hunt `duckhunt` | Falco `falco` |
+| Fox `fox` | Ganondorf `ganon` | Greninja `gekkouga` |
+| Ike `ike` | Incineroar `gaogaen` | Inkling `inkling` |
+| Isabelle `shizue` | Jigglypuff `purin` | Ken `ken` |
+| King Dedede `dedede` | King K. Rool `krool` | Kirby `kirby` |
+| Link `link` | Little Mac `littlemac` | Lucario `lucario` |
+| Lucas `lucas` | Lucina `lucina` | Luigi `luigi` |
+| Mario `mario` | Marth `marth` | Mega Man `rockman` |
+| Meta Knight `metaknight` | Mewtwo `mewtwo` | Mr. Game & Watch `gamewatch` |
+| Ness `ness` | Olimar `pikmin` | Pac-Man `pacman` |
+| Palutena `palutena` | Peach `peach` | Pichu `pichu` |
+| Pikachu `pikachu` | Pit `pit` | R.O.B. `robot` |
+| Richter `richter` | Ridley `ridley` | Robin `reflet` |
+| Rosalina & Luma `rosetta` | Roy `roy` | Ryu `ryu` |
+| Samus `samus` | Sheik `sheik` | Shulk `shulk` |
+| Simon `simon` | Snake `snake` | Sonic `sonic` |
+| Toon Link `toonlink` | Villager `murabito` | Wario `wario` |
+| Wii Fit Trainer `wiifit` | Wolf `wolf` | Yoshi `yoshi` |
+| Young Link `younglink` | Zelda `zelda` | Zero Suit Samus `szerosuit` |
 
 ## Rules
 
@@ -73,7 +117,8 @@ You need this to train a bot. You have to build the game from your own copy of i
    ssbu-arena selfcheck
    ssbu-arena manifest check runtime/tournament.json
    ```
-4. Play your bot, or train one ([`docs/TRAINING.md`](docs/TRAINING.md)):
+4. Play your bot, or train one ([`docs/TRAINING.md`](docs/TRAINING.md), which also covers starting a game from any
+   position and damage):
    ```bash
    ssbu-arena run mybot --opponent cpu:7
    ```

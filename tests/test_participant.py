@@ -208,7 +208,7 @@ class InitTest(Tmp):
 
     def test_an_unknown_character_lists_the_allowed_names(self):
         with self.assertRaises(ValueError) as cm:
-            participant.init("luigi_bot", self.dir, character="luigi")
+            participant.init("luigi_bot", self.dir, character="pickel")
         self.assertIn("donkey", str(cm.exception))
         self.assertIn("mario", str(cm.exception))
 
@@ -237,7 +237,7 @@ class InitTest(Tmp):
         try:
             self.assertEqual(arena.main(["init", "pika", "--character", "pikachu"]), 0)
             self.assertEqual(json.load(open("pika/submission.json"))["character"], "pikachu")
-            self.assertEqual(arena.main(["init", "bad", "--character", "luigi"]), arena.EXIT_BAD_SETUP)
+            self.assertEqual(arena.main(["init", "bad", "--character", "pickel"]), arena.EXIT_BAD_SETUP)
         finally:
             os.chdir(old)
 

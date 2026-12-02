@@ -27,7 +27,7 @@ my_submission/
 | `author` | no | who you are: any plain text on one line, at most 100 characters. Shown in `result.json`; not verified |
 | `linkedin` | no | optional, `https://www.linkedin.com/in/...`; shown in `result.json` |
 | `description` | no | free text |
-| `character` | no | fighter to play (default `"donkey"`): `donkey`, `mario`, `link`, `samus`, `pikachu`, `robot`, `cloud`, `ganon`, `roy`, `fox`, `sheik`, `rockman`, `snake`, `peach`, `diddy`, `toonlink`, `murabito`, `falco`. `ssbu-arena init NAME --character X` sets it |
+| `character` | no | fighter to play (default `"donkey"`): any name in the [fighter list](../README.md#fighters), for example `mario` or `ganon` |
 | `requires` | no | packages you import, **pinned** (`"numpy==2.1.3"`): the record of what your bot ran on. `numpy` and `ssbu-gym` are always there; nothing installs packages for you |
 | `built_with` | no | written by `ssbu-arena init`: the `ssbu_gym` version, `game` version, `ssbu_recomp` (OpenSmash upstream commit) and `runtime` (hash of the patched runtime). `check` warns if yours differ from the checkout |
 

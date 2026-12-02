@@ -45,7 +45,7 @@ ssbu-arena submit mybot --opponent cpu:9            # level 9 Donkey Kong
 ssbu-arena submit mybot --opponent cpu:5:mario      # level 5 Mario (any of rules.CHARACTERS)
 ```
 
-`cpu:<level 1-9>[:<fighter>]`; the fighters are the 18 in `ssbu_gym.rules.CHARACTERS`. A bad level or name is refused with
+`cpu:<level 1-9>[:<fighter>]`; the names are in the [fighter list](../README.md#fighters). A bad level or name is refused with
 a 400 before the upload is read. Your own fighter is `character` in your `submission.json`. Without `--opponent` the
 server's default (`ssbu-arena serve --opponent`, `cpu:7`) is used. The CPU opponent is not reproducible between games (it
 keeps AI state across rematches), so a hosted result is a sample, not a ranking.

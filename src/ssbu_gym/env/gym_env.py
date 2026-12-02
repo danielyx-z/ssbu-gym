@@ -78,6 +78,8 @@ except ImportError:                     # pragma: no cover - script/test import
 import gymnasium as gym
 from gymnasium import spaces
 
+from ssbu_gym import set_state
+
 # --------------------------------------------------------------------------
 # v7 shared-memory layout (CONTRACTS.md)
 # --------------------------------------------------------------------------
@@ -1004,7 +1006,7 @@ class SSBUGymEnv(gym.Env):
     #: the previous episode ended.  0 = one reset only.
     reset_settle_frames = 60
 
-    def _reset_lockstep(self, t0: float):
+    def _reset_lockstep(self, t0: float, placed: dict | None = None):
         """Reset with the game parked on deterministic frames.
 
         The runtime performs the rematch, re-seeds the RNG (if a seed was
@@ -1017,7 +1019,7 @@ class SSBUGymEnv(gym.Env):
             self._lock_reset_once()
             for _ in range(int(self.reset_settle_frames)):
                 self._wait_tagged(self._gate.advance(1), timeout=self.reset_timeout)
-        snap, advanced = self._lock_reset_once()
+        snap, advanced = self._lock_reset_once(placed)
         self._observe_stock(snap)
         self._last_snapshot = snap
         self._step_count = 0
@@ -1037,11 +1039,13 @@ class SSBUGymEnv(gym.Env):
         })
         return obs, info
 
-    def _lock_reset_once(self):
+    def _lock_reset_once(self, placed: dict | None = None):
         """One rematch, then frame by frame until the fight is live and clean.
         Returns ``(snapshot, frames advanced)`` with the game parked there."""
         gate = self._gate
         gate.release()                          # the rematch needs a running game
+        if placed:
+            set_state.send(self._lock_reset.control, placed)
         gate.arm_reset(self._lock_park, self._lock_seed)
         self._lock_reset.reset(timeout=self.reset_timeout)
         frame = gate.wait_parked(timeout=self.reset_timeout)
@@ -1074,8 +1078,9 @@ class SSBUGymEnv(gym.Env):
                 else:
                     still, seen_motion = 0, True
             last_sig = sig
+            # a placed fighter may start in the air or helpless: it only has to be in, not "clean"
             if (seen_motion and self._ready_for_reset(snap)
-                    and self._clean_start(snap)):
+                    and (advanced >= set_state.APPLY_FRAMES if placed else self._clean_start(snap))):
                 break
             if advanced >= max_frames:
                 gate.release()
@@ -1105,7 +1110,10 @@ class SSBUGymEnv(gym.Env):
         arrive within ``reset_timeout``.
         """
         super().reset(seed=seed)
-        del options                            # no per-reset options yet
+        # the one option: "set_state", {side: normalised spec} from ssbu_gym.set_state.parse (lockstep only)
+        placed = (options or {}).get("set_state")
+        if placed and not self._lockstep:
+            raise ValueError("set_state needs lockstep stepping (use a Duel or make_train_env)")
         if self._closed:
             raise RuntimeError("environment is closed")
 
@@ -1114,7 +1122,7 @@ class SSBUGymEnv(gym.Env):
         if self._lockstep:
             if seed is not None:                # the game's RNG is re-seeded inside the reset
                 self._lock_seed = int(seed)
-            return self._reset_lockstep(t0)
+            return self._reset_lockstep(t0, placed)
         reset_fn = self._get_reset_fn()
         reset_used = False
         if reset_fn is not None:

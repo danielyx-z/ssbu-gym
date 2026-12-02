@@ -780,6 +780,13 @@ Ids below `kinds.FIGHTER_STATUS_BASE` (480) are the same for every fighter.
 Only the fighters in `ssbu_gym.rules.CHARACTERS` are listed. Ids from 480 up are the
 fighter's own; `status_group` groups them by name.
 
+### mario
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_lw_charge | special_lw |
+| 482 | special_lw_shoot | special_lw |
+
 ### donkey
 
 | id | name | group |
@@ -817,13 +824,6 @@ fighter's own; `status_group` groups them by name.
 | 511 | special_lw_end | special_lw |
 | 512 | final_attack | final |
 | 513 | final_end | final |
-
-### mario
-
-| id | name | group |
-| --- | --- | --- |
-| 481 | special_lw_charge | special_lw |
-| 482 | special_lw_shoot | special_lw |
 
 ### link
 
@@ -863,6 +863,484 @@ fighter's own; `status_group` groups them by name.
 | 500 | final_end_g | final |
 | 501 | final_end_a | final |
 
+### samusd
+
+No table of its own; the game reuses `samus`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_h | special_n |
+| 482 | special_n_c | special_n |
+| 483 | special_n_f | special_n |
+| 484 | special_n_e | special_n |
+| 485 | special_n_jump_cancel | special_n |
+| 486 | special_ground_lw | special_lw |
+| 487 | special_air_lw | special_lw |
+| 488 | bomb_jump | special |
+| 489 | bomb_jump_g | special |
+| 490 | bomb_jump_a | special |
+| 491 | special_s1g | special_s |
+| 492 | special_s1a | special_s |
+| 493 | special_s2g | special_s |
+| 494 | special_s2a | special_s |
+| 495 | final_szerosuit | final |
+| 496 | final_start_g | final |
+| 497 | final_start_a | final |
+| 498 | final_loop_g | final |
+| 499 | final_loop_a | final |
+| 500 | final_end_g | final |
+| 501 | final_end_a | final |
+
+### yoshi
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_1 | special_n |
+| 482 | special_n_2 | special_n |
+| 483 | special_s_loop | special_s |
+| 484 | special_s_end | special_s |
+| 485 | special_s_turn | special_s |
+| 486 | special_air_s_jump | special_s |
+| 487 | special_lw_to_air | special_lw |
+| 488 | special_air_lw | special_lw |
+| 489 | special_lw_landing | special_lw |
+| 490 | final_dash | final |
+| 491 | final_dash_end | final |
+| 492 | final_hit | final |
+| 493 | final_scene01 | final |
+| 494 | final_end | final |
+
+### kirby
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_loop | special_n |
+| 482 | special_n_end | special_n |
+| 483 | special_n_swallow_wait | special_n |
+| 484 | special_n_swallow | special_n |
+| 485 | special_n_eat_wait | special_n |
+| 486 | special_n_eat_wait_jump | special_n |
+| 487 | special_n_eat_wait_fall | special_n |
+| 488 | special_n_eat_walk | special_n |
+| 489 | special_n_eat_jump1 | special_n |
+| 490 | special_n_eat_jump2 | special_n |
+| 491 | special_n_eat_fall | special_n |
+| 492 | special_n_eat_pass | special_n |
+| 493 | special_n_eat_landing | special_n |
+| 494 | special_n_eat_turn | special_n |
+| 495 | special_n_eat_turn_air | special_n |
+| 496 | special_n_drink_item | special_n |
+| 497 | special_n_drink | special_n |
+| 498 | special_n_spit | special_n |
+| 499 | special_s_wait | special_s |
+| 500 | special_s_walk | special_s |
+| 501 | special_s_turn | special_s |
+| 502 | special_s_jump_squat | special_s |
+| 503 | special_s_jump | special_s |
+| 504 | special_s_pass | special_s |
+| 505 | special_s_fall | special_s |
+| 506 | special_s_landing | special_s |
+| 507 | special_s_attack | special_s |
+| 508 | special_hi2 | special_hi |
+| 509 | special_hi3 | special_hi |
+| 510 | special_hi4 | special_hi |
+| 511 | stone_stone | special |
+| 512 | stone_end | special |
+| 513 | final_calling | final |
+| 514 | final_up_nabe | final |
+| 515 | final_attack | final |
+| 516 | final_down_nabe | final |
+| 517 | final_end | final |
+| 518 | miifighter_special_n | special_n |
+| 519 | miifighter_special_n2_loop | special_n |
+| 520 | miifighter_special_n2_attack | special_n |
+| 521 | miifighter_special_n2_cancel | special_n |
+| 522 | miifighter_special_n3_turn | special_n |
+| 523 | miiswordsman_special_n | special_n |
+| 524 | miiswordsman_special_n1_loop | special_n |
+| 525 | miiswordsman_special_n1_end | special_n |
+| 526 | miiswordsman_special_n1_end_max | special_n |
+| 527 | miigunner_special_n | special_n |
+| 528 | miigunner_special_n1_start | special_n |
+| 529 | miigunner_special_n1_hold | special_n |
+| 530 | miigunner_special_n1_cancel | special_n |
+| 531 | miigunner_special_n1_fire | special_n |
+| 532 | miigunner_special_air_n1_start | special_n |
+| 533 | miigunner_special_air_n1_fire | special_n |
+| 534 | captain_special_n | special_n |
+| 535 | captain_special_n_turn | special_n |
+| 536 | pikachu_special_n | special_n |
+| 537 | pichu_special_n | special_n |
+| 538 | metaknight_special_n | special_n |
+| 539 | metaknight_special_n_spin | special_n |
+| 540 | metaknight_special_n_end | special_n |
+| 541 | sonic_special_n | special_n |
+| 542 | sonic_special_n_homing | special_n |
+| 543 | sonic_special_n_homing_start | special_n |
+| 544 | sonic_special_n_fail | special_n |
+| 545 | sonic_special_n_rebound | special_n |
+| 546 | sonic_special_n_landing | special_n |
+| 547 | sonic_special_n_cancel | special_n |
+| 548 | sonic_special_n_hit | special_n |
+| 549 | mario_special_n | special_n |
+| 550 | fox_special_n | special_n |
+| 551 | falco_special_n | special_n |
+| 552 | pzenigame_special_n | special_n |
+| 553 | pzenigame_special_n_charge | special_n |
+| 554 | pzenigame_special_n_shoot | special_n |
+| 555 | plizardon_special_n | special_n |
+| 556 | pfushigisou_special_n | special_n |
+| 557 | pfushigisou_special_n_loop | special_n |
+| 558 | pfushigisou_special_n_end | special_n |
+| 559 | wario_special_n | special_n |
+| 560 | wario_special_n_open_wait | special_n |
+| 561 | wario_special_n_end | special_n |
+| 562 | wario_special_n_bite_start | special_n |
+| 563 | wario_special_n_bite | special_n |
+| 564 | wario_special_n_bite_end | special_n |
+| 565 | wario_special_n_item | special_n |
+| 566 | wario_special_n_food | special_n |
+| 567 | wario_special_n_bomb | special_n |
+| 568 | wario_special_n_large | special_n |
+| 569 | wario_special_n_eat | special_n |
+| 570 | peach_special_n | special_n |
+| 571 | peach_special_n_hit | special_n |
+| 572 | daisy_special_n | special_n |
+| 573 | daisy_special_n_hit | special_n |
+| 574 | yoshi_special_n | special_n |
+| 575 | yoshi_special_n_1 | special_n |
+| 576 | yoshi_special_n_2 | special_n |
+| 577 | zelda_special_n | special_n |
+| 578 | sheik_special_n | special_n |
+| 579 | sheik_special_n_loop | special_n |
+| 580 | sheik_special_n_shoot | special_n |
+| 581 | sheik_special_n_cancel | special_n |
+| 582 | ness_special_n | special_n |
+| 583 | ness_special_n_hold | special_n |
+| 584 | ness_special_n_fire | special_n |
+| 585 | ness_special_n_end | special_n |
+| 586 | donkey_special_n | special_n |
+| 587 | donkey_special_n_loop | special_n |
+| 588 | donkey_special_n_cancel | special_n |
+| 589 | donkey_special_n_jump_cancel | special_n |
+| 590 | donkey_special_n_attack | special_n |
+| 591 | donkey_special_n_end | special_n |
+| 592 | luigi_special_n | special_n |
+| 593 | ike_special_n | special_n |
+| 594 | ike_special_n_loop | special_n |
+| 595 | ike_special_n_end | special_n |
+| 596 | ike_special_n_end_mdl | special_n |
+| 597 | ike_special_n_end_max | special_n |
+| 598 | marth_special_n | special_n |
+| 599 | marth_special_n_loop | special_n |
+| 600 | marth_special_n_end | special_n |
+| 601 | marth_special_n_end_max | special_n |
+| 602 | purin_special_n | special_n |
+| 603 | purin_special_n_hold | special_n |
+| 604 | purin_special_n_hold_max | special_n |
+| 605 | purin_special_n_roll | special_n |
+| 606 | purin_special_n_roll_air | special_n |
+| 607 | purin_special_n_turn | special_n |
+| 608 | purin_special_n_end | special_n |
+| 609 | purin_special_n_hit_end | special_n |
+| 610 | diddy_special_n | special_n |
+| 611 | diddy_special_n_charge | special_n |
+| 612 | diddy_special_n_shoot | special_n |
+| 613 | diddy_special_n_danger | special_n |
+| 614 | diddy_special_n_blow | special_n |
+| 615 | robot_special_n | special_n |
+| 616 | dedede_special_n | special_n |
+| 617 | dedede_special_n_loop | special_n |
+| 618 | dedede_special_n_end | special_n |
+| 619 | dedede_special_n_swallow_wait | special_n |
+| 620 | dedede_special_n_swallow | special_n |
+| 621 | dedede_special_n_eat_wait | special_n |
+| 622 | dedede_special_n_eat_wait_jump | special_n |
+| 623 | dedede_special_n_eat_wait_fall | special_n |
+| 624 | dedede_special_n_eat_walk | special_n |
+| 625 | dedede_special_n_eat_jump1 | special_n |
+| 626 | dedede_special_n_eat_jump2 | special_n |
+| 627 | dedede_special_n_eat_fall | special_n |
+| 628 | dedede_special_n_eat_wait_pass | special_n |
+| 629 | dedede_special_n_eat_pass | special_n |
+| 630 | dedede_special_n_eat_landing | special_n |
+| 631 | dedede_special_n_eat_turn | special_n |
+| 632 | dedede_special_n_eat_turn_air | special_n |
+| 633 | dedede_special_n_drink_item | special_n |
+| 634 | dedede_special_n_spit | special_n |
+| 635 | dedede_special_n_shot_object_hit | special_n |
+| 636 | pikmin_special_n | special_n |
+| 637 | ganon_special_n | special_n |
+| 638 | ganon_special_n_turn | special_n |
+| 639 | link_special_n | special_n |
+| 640 | toonlink_special_n | special_n |
+| 641 | younglink_special_n | special_n |
+| 642 | lucario_special_n | special_n |
+| 643 | lucario_special_n_hold | special_n |
+| 644 | lucario_special_n_max | special_n |
+| 645 | lucario_special_n_shoot | special_n |
+| 646 | lucario_special_n_cancel | special_n |
+| 647 | samus_special_n | special_n |
+| 648 | samus_special_n_h | special_n |
+| 649 | samus_special_n_c | special_n |
+| 650 | samus_special_n_jump_cancel | special_n |
+| 651 | samus_special_n_f | special_n |
+| 652 | samus_special_n_e | special_n |
+| 653 | samusd_special_n | special_n |
+| 654 | samusd_special_n_h | special_n |
+| 655 | samusd_special_n_c | special_n |
+| 656 | samusd_special_n_jump_cancel | special_n |
+| 657 | samusd_special_n_f | special_n |
+| 658 | samusd_special_n_e | special_n |
+| 659 | koopa_special_n | special_n |
+| 660 | pit_special_n | special_n |
+| 661 | pit_special_n_charge | special_n |
+| 662 | pit_special_n_dir | special_n |
+| 663 | pit_special_n_turn | special_n |
+| 664 | pit_special_n_shoot | special_n |
+| 665 | gamewatch_special_n | special_n |
+| 666 | szerosuit_special_n | special_n |
+| 667 | szerosuit_special_n_shoot | special_n |
+| 668 | szerosuit_special_n_shoot_h | special_n |
+| 669 | szerosuit_special_n_landing | special_n |
+| 670 | mariod_special_n | special_n |
+| 671 | lucina_special_n | special_n |
+| 672 | lucina_special_n_loop | special_n |
+| 673 | lucina_special_n_end | special_n |
+| 674 | lucina_special_n_end_max | special_n |
+| 675 | pitb_special_n | special_n |
+| 676 | pitb_special_n_charge | special_n |
+| 677 | pitb_special_n_dir | special_n |
+| 678 | pitb_special_n_turn | special_n |
+| 679 | pitb_special_n_shoot | special_n |
+| 680 | rosetta_special_n | special_n |
+| 681 | rosetta_special_n_charge | special_n |
+| 682 | rosetta_special_n_shoot | special_n |
+| 683 | rosetta_special_n_return | special_n |
+| 684 | wiifit_special_n | special_n |
+| 685 | wiifit_special_n_hold | special_n |
+| 686 | wiifit_special_n_shoot | special_n |
+| 687 | wiifit_special_n_cancel | special_n |
+| 688 | wiifit_special_n_jump_cancel | special_n |
+| 689 | wiifit_special_n_end | special_n |
+| 690 | littlemac_special_n | special_n |
+| 691 | littlemac_special_n_start | special_n |
+| 692 | littlemac_special_n_max_dash | special_n |
+| 693 | littlemac_special_n_max_dash_turn | special_n |
+| 694 | littlemac_special_n_max_dash_end | special_n |
+| 695 | littlemac_special_n_dash | special_n |
+| 696 | littlemac_special_n_dash_turn | special_n |
+| 697 | littlemac_special_n2 | special_n |
+| 698 | murabito_special_n | special_n |
+| 699 | murabito_special_n_search | special_n |
+| 700 | murabito_special_n_pocket | special_n |
+| 701 | murabito_special_n_failure | special_n |
+| 702 | murabito_special_n_take_out | special_n |
+| 703 | palutena_special_n | special_n |
+| 704 | palutena_special_n1_attack | special_n |
+| 705 | palutena_special_n1_end | special_n |
+| 706 | reflet_special_n | special_n |
+| 707 | reflet_special_n_hold | special_n |
+| 708 | reflet_special_n_cancel | special_n |
+| 709 | reflet_special_n_jump_cancel | special_n |
+| 710 | reflet_special_n_shoot | special_n |
+| 711 | reflet_special_n_tron_start | special_n |
+| 712 | reflet_special_n_tron_hold | special_n |
+| 713 | reflet_special_n_tron_end | special_n |
+| 714 | duckhunt_special_n | special_n |
+| 715 | koopajr_special_n | special_n |
+| 716 | koopajr_special_n_hold | special_n |
+| 717 | koopajr_special_n_shoot | special_n |
+| 718 | shulk_special_n | special_n |
+| 719 | shulk_special_n_action | special_n |
+| 720 | gekkouga_special_n | special_n |
+| 721 | gekkouga_special_n_hold | special_n |
+| 722 | gekkouga_special_n_shot | special_n |
+| 723 | gekkouga_special_n_max_start | special_n |
+| 724 | gekkouga_special_n_max_shot | special_n |
+| 725 | pacman_special_n | special_n |
+| 726 | pacman_special_n_hold | special_n |
+| 727 | pacman_special_n_shoot | special_n |
+| 728 | pacman_special_n_cancel | special_n |
+| 729 | pacman_special_n_jump_cancel | special_n |
+| 730 | rockman_special_n | special_n |
+| 731 | mewtwo_special_n | special_n |
+| 732 | mewtwo_special_n_hold | special_n |
+| 733 | mewtwo_special_n_max | special_n |
+| 734 | mewtwo_special_n_shoot | special_n |
+| 735 | mewtwo_special_n_cancel | special_n |
+| 736 | ryu_special_n | special_n |
+| 737 | ryu_special_n_command | special_n |
+| 738 | ryu_special_n2_command | special_n |
+| 739 | ken_special_n | special_n |
+| 740 | ken_special_n_command | special_n |
+| 741 | ken_special_n2_command | special_n |
+| 742 | lucas_special_n | special_n |
+| 743 | lucas_special_n_hold | special_n |
+| 744 | lucas_special_n_fire | special_n |
+| 745 | lucas_special_n_end | special_n |
+| 746 | roy_special_n | special_n |
+| 747 | roy_special_n_loop | special_n |
+| 748 | roy_special_n_turn | special_n |
+| 749 | roy_special_n_end | special_n |
+| 750 | roy_special_n_end2 | special_n |
+| 751 | roy_special_n_end3 | special_n |
+| 752 | roy_special_n_end_max | special_n |
+| 753 | chrom_special_n | special_n |
+| 754 | chrom_special_n_loop | special_n |
+| 755 | chrom_special_n_turn | special_n |
+| 756 | chrom_special_n_end | special_n |
+| 757 | chrom_special_n_end2 | special_n |
+| 758 | chrom_special_n_end3 | special_n |
+| 759 | chrom_special_n_end_max | special_n |
+| 760 | cloud_special_n | special_n |
+| 761 | bayonetta_special_n | special_n |
+| 762 | bayonetta_special_n_charge | special_n |
+| 763 | bayonetta_special_n_fire | special_n |
+| 764 | bayonetta_special_n_end | special_n |
+| 765 | kamui_special_n | special_n |
+| 766 | kamui_special_n_hold | special_n |
+| 767 | kamui_special_n_shoot | special_n |
+| 768 | kamui_special_n_bite | special_n |
+| 769 | snake_special_n | special_n |
+| 770 | snake_special_n_hold_wait | special_n |
+| 771 | snake_special_n_hold_walk_f | special_n |
+| 772 | snake_special_n_hold_walk_brake_f | special_n |
+| 773 | snake_special_n_hold_walk_b | special_n |
+| 774 | snake_special_n_hold_walk_brake_b | special_n |
+| 775 | snake_special_n_hold_dash_f | special_n |
+| 776 | snake_special_n_hold_dash_b | special_n |
+| 777 | snake_special_n_hold_jump_squat | special_n |
+| 778 | snake_special_n_hold_jump | special_n |
+| 779 | snake_special_n_hold_jump_aerial | special_n |
+| 780 | snake_special_n_hold_air | special_n |
+| 781 | snake_special_n_hold_landing | special_n |
+| 782 | snake_special_n_throw | special_n |
+| 783 | snake_special_n_ear_close | special_n |
+| 784 | ridley_special_n | special_n |
+| 785 | ridley_special_n_charge | special_n |
+| 786 | ridley_special_n_shoot | special_n |
+| 787 | ridley_special_n_failure | special_n |
+| 788 | inkling_special_n | special_n |
+| 789 | inkling_special_n_shoot | special_n |
+| 790 | inkling_special_n_end | special_n |
+| 791 | krool_special_n | special_n |
+| 792 | krool_special_n_suction | special_n |
+| 793 | krool_special_n_loop | special_n |
+| 794 | krool_special_n_end | special_n |
+| 795 | krool_special_n_swallow | special_n |
+| 796 | krool_special_n_spit | special_n |
+| 797 | gaogaen_special_n | special_n |
+| 798 | popo_special_n | special_n |
+| 799 | nana_special_n | special_n |
+| 800 | wolf_special_n | special_n |
+| 801 | simon_special_n | special_n |
+| 802 | richter_special_n | special_n |
+| 803 | shizue_special_n | special_n |
+| 804 | shizue_special_n_search | special_n |
+| 805 | shizue_special_n_pocket | special_n |
+| 806 | shizue_special_n_failure | special_n |
+| 807 | shizue_special_n_take_out | special_n |
+| 808 | packun_special_n | special_n |
+| 809 | packun_special_n_loop | special_n |
+| 810 | packun_special_n_wait | special_n |
+| 811 | packun_special_n_shoot | special_n |
+| 812 | packun_special_n_end | special_n |
+| 813 | packun_special_n_hit_end | special_n |
+| 814 | packun_special_n_failure | special_n |
+| 815 | jack_special_n | special_n |
+| 816 | jack_special_n_escape | special_n |
+| 817 | jack_special_n_jump | special_n |
+| 818 | jack_special_n_barrage_start | special_n |
+| 819 | jack_special_n_barrage | special_n |
+| 820 | jack_special_n_barrage_end | special_n |
+| 821 | jack_special_n_landing | special_n |
+| 822 | brave_special_n | special_n |
+| 823 | brave_special_n_shoot | special_n |
+| 824 | brave_special_n_cancel | special_n |
+| 825 | brave_special_n_hold | special_n |
+| 826 | brave_special_n_jump_cancel | special_n |
+| 827 | buddy_special_n | special_n |
+| 828 | buddy_special_n_shoot_start | special_n |
+| 829 | buddy_special_n_shoot | special_n |
+| 830 | buddy_special_n_shoot_walk_f | special_n |
+| 831 | buddy_special_n_shoot_walk_b | special_n |
+| 832 | buddy_special_n_shoot_turn | special_n |
+| 833 | buddy_special_n_shoot_jump_squat | special_n |
+| 834 | buddy_special_n_shoot_jump | special_n |
+| 835 | buddy_special_n_shoot_jump_aerial | special_n |
+| 836 | buddy_special_n_shoot_air | special_n |
+| 837 | buddy_special_n_shoot_fall | special_n |
+| 838 | buddy_special_n_shoot_air_turn | special_n |
+| 839 | buddy_special_n_shoot_landing | special_n |
+| 840 | buddy_special_n_shoot_end | special_n |
+| 841 | dolly_special_n | special_n |
+| 842 | master_special_n | special_n |
+| 843 | master_special_n_turn | special_n |
+| 844 | master_special_n_hold | special_n |
+| 845 | master_special_n_shoot | special_n |
+| 846 | master_special_n_max_shoot | special_n |
+| 847 | master_special_n_cancel | special_n |
+| 848 | master_special_n_jump_cancel | special_n |
+| 849 | tantan_special_n | special_n |
+| 850 | tantan_special_n_shoot | special_n |
+| 851 | tantan_special_n_end | special_n |
+| 852 | pickel_special_n | special_n |
+| 853 | pickel_special_n1_wait | special_n |
+| 854 | pickel_special_n1_walk | special_n |
+| 855 | pickel_special_n1_walk_back | special_n |
+| 856 | pickel_special_n1_jump_squat | special_n |
+| 857 | pickel_special_n1_jump | special_n |
+| 858 | pickel_special_n1_jump_aerial | special_n |
+| 859 | pickel_special_n1_fall | special_n |
+| 860 | pickel_special_n1_fall_aerial | special_n |
+| 861 | pickel_special_n1_landing | special_n |
+| 862 | pickel_special_n1_landing_light | special_n |
+| 863 | pickel_special_n3_wait | special_n |
+| 864 | pickel_special_n3_walk | special_n |
+| 865 | pickel_special_n3_walk_back | special_n |
+| 866 | pickel_special_n3_jump_squat | special_n |
+| 867 | pickel_special_n3_jump | special_n |
+| 868 | pickel_special_n3_jump_aerial | special_n |
+| 869 | pickel_special_n3_fall | special_n |
+| 870 | pickel_special_n3_fall_aerial | special_n |
+| 871 | pickel_special_n3_landing | special_n |
+| 872 | pickel_special_n3_landing_light | special_n |
+| 873 | eflame_special_n | special_n |
+| 874 | eflame_special_n_hold | special_n |
+| 875 | eflame_special_n_attack | special_n |
+| 876 | eflame_special_n_end | special_n |
+| 877 | elight_special_n | special_n |
+| 878 | elight_special_n_hold | special_n |
+| 879 | elight_special_n_end | special_n |
+| 880 | demon_special_n_ground_start | special_n |
+| 881 | demon_special_n_ground_shoot | special_n |
+| 882 | demon_special_n_air_start | special_n |
+| 883 | demon_special_n_air_shoot | special_n |
+| 884 | edge_special_n | special_n |
+| 885 | edge_special_n_shoot | special_n |
+| 886 | edge_special_n_cancel | special_n |
+| 887 | edge_special_n_jump_cancel | special_n |
+| 888 | trail_special_n1 | special_n |
+| 889 | trail_special_n1_shoot | special_n |
+| 890 | trail_special_n1_end | special_n |
+| 891 | trail_special_n2 | special_n |
+| 892 | trail_special_n3 | special_n |
+
+### fox
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_hi_rush | special_hi |
+| 482 | special_hi_rush_end | special_hi |
+| 483 | special_hi_bound | special_hi |
+| 484 | special_lw_loop | special_lw |
+| 485 | special_lw_hit | special_lw |
+| 486 | special_lw_end | special_lw |
+| 487 | final_ready | final |
+| 488 | final_scene01 | final |
+| 489 | final_end | final |
+
 ### pikachu
 
 | id | name | group |
@@ -883,99 +1361,115 @@ fighter's own; `status_group` groups them by name.
 | 494 | final_return | final |
 | 495 | final_end | final |
 
-### robot
+### luigi
 
 | id | name | group |
 | --- | --- | --- |
-| 481 | special_s_attack | special_s |
-| 482 | special_s_end | special_s |
-| 483 | special_hi_keep | special_hi |
-| 484 | special_hi_attack | special_hi |
-| 485 | special_hi_item_throw | special_hi |
-| 486 | special_hi_item_shoot_air | special_hi |
-| 487 | special_lw_hold | special_lw |
-| 488 | special_lw_end | special_lw |
-| 489 | final_loop | final |
-| 490 | final_end | final |
+| 481 | special_s_charge | special_s |
+| 482 | special_s_ram | special_s |
+| 483 | special_s_breath | special_s |
+| 484 | special_s_end | special_s |
+| 485 | special_s_wall | special_s |
+| 486 | special_hi_drop | special_hi |
+| 487 | special_hi_fall | special_hi |
+| 488 | special_hi_landing_fall | special_hi |
+| 489 | final_vacuum | final |
+| 490 | final_shoot_ready | final |
+| 491 | final_shoot | final |
+| 492 | final_end | final |
+| 493 | final_fail | final |
 
-### cloud
+### ness
 
 | id | name | group |
 | --- | --- | --- |
-| 481 | special_s2 | special_s |
-| 482 | special_s3 | special_s |
-| 483 | special_hi2 | special_hi |
-| 484 | special_hi2_fall | special_hi |
-| 485 | special_hi2_landing | special_hi |
-| 486 | special_lw_charge | special_lw |
-| 487 | special_lw_end | special_lw |
-| 488 | final_dash | final |
-| 489 | final_dash_end | final |
-| 490 | final_hit | final |
-| 491 | final_move | final |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_fire | special_n |
+| 483 | special_n_end | special_n |
+| 484 | special_hi_hold | special_hi |
+| 485 | special_hi_end | special_hi |
+| 486 | special_hi_attack | special_hi |
+| 487 | special_hi_reflect | special_hi |
+| 488 | special_hi_again | special_hi |
+| 489 | special_lw_hold | special_lw |
+| 490 | special_lw_hit | special_lw |
+| 491 | special_lw_end | special_lw |
 | 492 | final_attack | final |
-| 493 | final_fall | final |
-| 494 | final_end | final |
-| 495 | final2 | final |
-| 496 | final2_dash | final |
-| 497 | final2_dash_end | final |
-| 498 | final2_hit | final |
-| 499 | final2_move | final |
-| 500 | final2_attack | final |
-| 501 | final2_fall | final |
-| 502 | final2_end | final |
 
-### ganon
+### captain
 
 | id | name | group |
 | --- | --- | --- |
 | 481 | special_n_turn | special_n |
-| 482 | special_s_catch | special_s |
-| 483 | special_air_s_catch | special_s |
-| 484 | special_air_s_fall | special_s |
-| 485 | special_air_s_end | special_s |
-| 486 | special_hi_cling | special_hi |
-| 487 | special_hi_throw | special_hi |
-| 488 | special_lw_end | special_lw |
-| 489 | special_lw_wall_end | special_lw |
-| 490 | final_attack | final |
+| 482 | special_s_end | special_s |
+| 483 | special_hi_cling | special_hi |
+| 484 | special_hi_throw | special_hi |
+| 485 | special_lw_end | special_lw |
+| 486 | special_lw_wall_end | special_lw |
+| 487 | final_ride | final |
+| 488 | final_scene01 | final |
+| 489 | final_scene02 | final |
+| 490 | final_scene03 | final |
 | 491 | final_end | final |
 
-### roy
+### purin
 
 | id | name | group |
 | --- | --- | --- |
-| 481 | special_n_loop | special_n |
-| 482 | special_n_turn | special_n |
-| 483 | special_n_end | special_n |
-| 484 | special_n_end2 | special_n |
-| 485 | special_n_end3 | special_n |
-| 486 | special_n_end_max | special_n |
-| 487 | special_s2 | special_s |
-| 488 | special_s3 | special_s |
-| 489 | special_s4 | special_s |
-| 490 | special_hi_2 | special_hi |
-| 491 | special_hi_3 | special_hi |
-| 492 | special_hi_4 | special_hi |
-| 493 | special_lw_hit | special_lw |
-| 494 | final_end | final |
-| 495 | final_dash | final |
-| 496 | final_dash_end | final |
-| 497 | final_attack | final |
-
-### fox
-
-| id | name | group |
-| --- | --- | --- |
-| 481 | special_hi_rush | special_hi |
-| 482 | special_hi_rush_end | special_hi |
-| 483 | special_hi_bound | special_hi |
-| 484 | special_lw_loop | special_lw |
-| 485 | special_lw_hit | special_lw |
-| 486 | special_lw_end | special_lw |
-| 487 | final_ready | final |
-| 488 | final_scene01 | final |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_hold_max | special_n |
+| 483 | special_n_roll | special_n |
+| 484 | special_n_roll_air | special_n |
+| 485 | special_n_turn | special_n |
+| 486 | special_n_end | special_n |
+| 487 | special_n_hit_end | special_n |
+| 488 | final_wait | final |
 | 489 | final_end | final |
+
+### peach
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_s_jump | special_s |
+| 482 | special_s_hit_end | special_s |
+| 483 | special_s_away_end | special_s |
+| 484 | special_hi_fall | special_hi |
+| 485 | special_hi_air_end | special_hi |
+| 486 | special_hi_landing | special_hi |
+| 487 | special_n_hit | special_n |
+| 488 | uniq_float_start | special |
+| 489 | uniq_float | special |
+
+### daisy
+
+No table of its own; the game reuses `peach`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_s_jump | special_s |
+| 482 | special_s_hit_end | special_s |
+| 483 | special_s_away_end | special_s |
+| 484 | special_hi_fall | special_hi |
+| 485 | special_hi_air_end | special_hi |
+| 486 | special_hi_landing | special_hi |
+| 487 | special_n_hit | special_n |
+| 488 | uniq_float_start | special |
+| 489 | uniq_float | special |
+
+### koopa
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_hi_g | special_hi |
+| 482 | special_hi_a | special_hi |
+| 483 | special_lw_g | special_lw |
+| 484 | special_lw_a | special_lw |
+| 485 | special_lw_l | special_lw |
+| 486 | special_s_squat | special_s |
+| 487 | special_s_jump | special_s |
+| 488 | special_s_fall | special_s |
+| 489 | special_s_landing | special_s |
+| 490 | final_end | final |
 
 ### sheik
 
@@ -1000,25 +1494,335 @@ fighter's own; `status_group` groups them by name.
 | 497 | final_finish | final |
 | 498 | final_end | final |
 
-### rockman
+### zelda
 
 | id | name | group |
 | --- | --- | --- |
-| 481 | special_lw_shoot | special_lw |
-| 482 | special_hi_jump | special_hi |
-| 483 | rockbuster_shoot_wait | attack |
-| 484 | rockbuster_shoot_walk | attack |
-| 485 | rockbuster_shoot_walk_brake | attack |
-| 486 | rockbuster_shoot_turn | attack |
-| 487 | rockbuster_shoot_jump_squat | attack |
-| 488 | rockbuster_shoot_jump | attack |
-| 489 | rockbuster_shoot_air | attack |
-| 490 | rockbuster_shoot_landing | attack |
-| 491 | final_inhale | final |
-| 492 | final_scene01 | final |
-| 493 | final_scene02 | final |
-| 494 | final_scene05 | final |
+| 481 | special_s_loop | special_s |
+| 482 | special_s_end | special_s |
+| 483 | special_hi_2 | special_hi |
+| 484 | special_hi_3 | special_hi |
+| 485 | special_lw_charge | special_lw |
+| 486 | special_lw_end | special_lw |
+| 487 | final_start | final |
+| 488 | final_loop | final |
+| 489 | final_finish | final |
+| 490 | final_end | final |
+
+### mariod
+
+No table of its own; the game reuses `mario`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_lw_charge | special_lw |
+| 482 | special_lw_shoot | special_lw |
+
+### pichu
+
+No table of its own; the game reuses `pikachu`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_hi_warp | special_hi |
+| 482 | special_hi_end | special_hi |
+| 483 | special_s_hold | special_s |
+| 484 | special_s_weak | special_s |
+| 485 | special_s_attack | special_s |
+| 486 | special_s_end | special_s |
+| 487 | special_lw_hit | special_lw |
+| 488 | final_dash | final |
+| 489 | final_dash_end | final |
+| 490 | final_hit | final |
+| 491 | final_attack | final |
+| 492 | final_attack_2 | final |
+| 493 | final_attack_finish | final |
+| 494 | final_return | final |
 | 495 | final_end | final |
+
+### falco
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_s_fall_landing | special_s |
+| 482 | special_hi_rush | special_hi |
+| 483 | special_hi_rush_end | special_hi |
+| 484 | special_hi_bound | special_hi |
+| 485 | final_ready | final |
+| 486 | final_scene01 | final |
+| 487 | final_end | final |
+
+### marth
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_loop | special_n |
+| 482 | special_n_end | special_n |
+| 483 | special_n_end_max | special_n |
+| 484 | special_s2 | special_s |
+| 485 | special_s3 | special_s |
+| 486 | special_s4 | special_s |
+| 487 | special_lw_hit | special_lw |
+| 488 | final_dash | final |
+| 489 | final_dash_end | final |
+| 490 | final_end | final |
+
+### lucina
+
+No table of its own; the game reuses `marth`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_loop | special_n |
+| 482 | special_n_end | special_n |
+| 483 | special_n_end_max | special_n |
+| 484 | special_s2 | special_s |
+| 485 | special_s3 | special_s |
+| 486 | special_s4 | special_s |
+| 487 | special_lw_hit | special_lw |
+| 488 | final_dash | final |
+| 489 | final_dash_end | final |
+| 490 | final_end | final |
+
+### younglink
+
+No table of its own; the game reuses `link`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | shield_guard | shield |
+| 482 | special_hi_hold | special_hi |
+| 483 | special_hi_end | special_hi |
+| 484 | special_s2 | special_s |
+| 485 | special_lw_blast | special_lw |
+| 486 | final_dash | final |
+| 487 | final_combo | final |
+
+### ganon
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_turn | special_n |
+| 482 | special_s_catch | special_s |
+| 483 | special_air_s_catch | special_s |
+| 484 | special_air_s_fall | special_s |
+| 485 | special_air_s_end | special_s |
+| 486 | special_hi_cling | special_hi |
+| 487 | special_hi_throw | special_hi |
+| 488 | special_lw_end | special_lw |
+| 489 | special_lw_wall_end | special_lw |
+| 490 | final_attack | final |
+| 491 | final_end | final |
+
+### mewtwo
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_max | special_n |
+| 483 | special_n_shoot | special_n |
+| 484 | special_n_cancel | special_n |
+| 485 | special_s_throw | special_s |
+| 486 | special_hi_2 | special_hi |
+| 487 | special_hi_3 | special_hi |
+| 488 | final_end | final |
+
+### roy
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_loop | special_n |
+| 482 | special_n_turn | special_n |
+| 483 | special_n_end | special_n |
+| 484 | special_n_end2 | special_n |
+| 485 | special_n_end3 | special_n |
+| 486 | special_n_end_max | special_n |
+| 487 | special_s2 | special_s |
+| 488 | special_s3 | special_s |
+| 489 | special_s4 | special_s |
+| 490 | special_hi_2 | special_hi |
+| 491 | special_hi_3 | special_hi |
+| 492 | special_hi_4 | special_hi |
+| 493 | special_lw_hit | special_lw |
+| 494 | final_end | final |
+| 495 | final_dash | final |
+| 496 | final_dash_end | final |
+| 497 | final_attack | final |
+
+### chrom
+
+No table of its own; the game reuses `roy`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_loop | special_n |
+| 482 | special_n_turn | special_n |
+| 483 | special_n_end | special_n |
+| 484 | special_n_end2 | special_n |
+| 485 | special_n_end3 | special_n |
+| 486 | special_n_end_max | special_n |
+| 487 | special_s2 | special_s |
+| 488 | special_s3 | special_s |
+| 489 | special_s4 | special_s |
+| 490 | special_hi_2 | special_hi |
+| 491 | special_hi_3 | special_hi |
+| 492 | special_hi_4 | special_hi |
+| 493 | special_lw_hit | special_lw |
+| 494 | final_end | final |
+| 495 | final_dash | final |
+| 496 | final_dash_end | final |
+| 497 | final_attack | final |
+
+### gamewatch
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_hi_fall | special_hi |
+| 482 | special_hi_close | special_hi |
+| 483 | special_lw_wait_start | special_lw |
+| 484 | special_lw_wait | special_lw |
+| 485 | special_lw_catch | special_lw |
+| 486 | special_lw_reflect | special_lw |
+| 487 | special_lw_shoot | special_lw |
+| 488 | special_lw_end | special_lw |
+| 489 | final_wait | final |
+| 490 | final_walk | final |
+| 491 | final_dash | final |
+| 492 | final_run | final |
+| 493 | final_run_brake | final |
+| 494 | final_turn | final |
+| 495 | final_turn_dash | final |
+| 496 | final_turn_run | final |
+| 497 | final_jump_squat | final |
+| 498 | final_jump | final |
+| 499 | final_jump_aerial | final |
+| 500 | final_fall | final |
+| 501 | final_fall_aerial | final |
+| 502 | final_pass | final |
+| 503 | final_landing | final |
+| 504 | final_landing_light | final |
+| 505 | final_swim_dive | final |
+| 506 | final_swim_rise | final |
+| 507 | final_swim_wait | final |
+| 508 | final_swim_walk | final |
+| 509 | final_swim_dash | final |
+| 510 | final_swim_run | final |
+| 511 | final_swim_run_brake | final |
+| 512 | final_swim_turn | final |
+| 513 | final_swim_turn_dash | final |
+| 514 | final_swim_turn_run | final |
+| 515 | final_swim_jump_squat | final |
+| 516 | final_end | final |
+
+### metaknight
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_spin | special_n |
+| 482 | special_n_end | special_n |
+| 483 | special_s_rush | special_s |
+| 484 | special_s_end | special_s |
+| 485 | special_lw_attack | special_lw |
+| 486 | special_lw_end | special_lw |
+| 487 | special_air_hi_start | special_hi |
+| 488 | special_hi_loop | special_hi |
+| 489 | final_hit_wait | final |
+| 490 | final_squat | final |
+| 491 | final_jump | final |
+| 492 | final_attack | final |
+| 493 | final_end | final |
+| 494 | attack_lw3 | attack |
+| 495 | attack_s3 | attack |
+
+### pit
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_charge | special_n |
+| 482 | special_n_dir | special_n |
+| 483 | special_n_turn | special_n |
+| 484 | special_n_shoot | special_n |
+| 485 | special_s_end | special_s |
+| 486 | special_s_landing | special_s |
+| 487 | special_hi_rush | special_hi |
+| 488 | special_hi_rush_end | special_hi |
+| 489 | special_lw_hold | special_lw |
+| 490 | special_lw_end | special_lw |
+| 491 | final_wait | final |
+| 492 | final_attack | final |
+| 493 | final_end | final |
+
+### pitb
+
+No table of its own; the game reuses `pit`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_charge | special_n |
+| 482 | special_n_dir | special_n |
+| 483 | special_n_turn | special_n |
+| 484 | special_n_shoot | special_n |
+| 485 | special_s_end | special_s |
+| 486 | special_s_landing | special_s |
+| 487 | special_hi_rush | special_hi |
+| 488 | special_hi_rush_end | special_hi |
+| 489 | special_lw_hold | special_lw |
+| 490 | special_lw_end | special_lw |
+| 491 | final_wait | final |
+| 492 | final_attack | final |
+| 493 | final_end | final |
+
+### szerosuit
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_shoot | special_n |
+| 482 | special_n_shoot_h | special_n |
+| 483 | special_n_landing | special_n |
+| 484 | special_lw_start | special_lw |
+| 485 | special_lw_kick | special_lw |
+| 486 | special_lw_step | special_lw |
+| 487 | special_lw_flip | special_lw |
+| 488 | special_lw_landing | special_lw |
+| 489 | special_lw_kick_landing | special_lw |
+| 490 | final_lock_on | final |
+| 491 | final_end | final |
+
+### wario
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_open_wait | special_n |
+| 482 | special_n_end | special_n |
+| 483 | special_n_bite_start | special_n |
+| 484 | special_n_bite | special_n |
+| 485 | special_n_bite_end | special_n |
+| 486 | special_n_item | special_n |
+| 487 | special_n_food | special_n |
+| 488 | special_n_bomb | special_n |
+| 489 | special_n_large | special_n |
+| 490 | special_n_eat | special_n |
+| 491 | special_s_start | special_s |
+| 492 | special_s_search | special_s |
+| 493 | special_s_ride | special_s |
+| 494 | special_s_drive | special_s |
+| 495 | special_s_wheelie | special_s |
+| 496 | special_s_bump | special_s |
+| 497 | special_s_turn_start | special_s |
+| 498 | special_s_turn_loop | special_s |
+| 499 | special_s_turn_end | special_s |
+| 500 | special_s_escape_start | special_s |
+| 501 | special_s_escape | special_s |
+| 502 | special_s_down | special_s |
+| 503 | special_s_thrown_out | special_s |
+| 504 | special_s_appeal | special_s |
+| 505 | special_hi_jump | special_hi |
+| 506 | special_lw_landing | special_lw |
+| 507 | final_dash | final |
+| 508 | final_dash_end | final |
+| 509 | final_ready | final |
+| 510 | final_scene | final |
+| 511 | final_end | final |
 
 ### snake
 
@@ -1057,19 +1861,27 @@ fighter's own; `status_group` groups them by name.
 | 511 | final_end | final |
 | 512 | final_appeal | final |
 
-### peach
+### ike
 
 | id | name | group |
 | --- | --- | --- |
-| 481 | special_s_jump | special_s |
-| 482 | special_s_hit_end | special_s |
-| 483 | special_s_away_end | special_s |
-| 484 | special_hi_fall | special_hi |
-| 485 | special_hi_air_end | special_hi |
-| 486 | special_hi_landing | special_hi |
-| 487 | special_n_hit | special_n |
-| 488 | uniq_float_start | special |
-| 489 | uniq_float | special |
+| 481 | special_n_loop | special_n |
+| 482 | special_n_end | special_n |
+| 483 | special_n_end_mdl | special_n |
+| 484 | special_n_end_max | special_n |
+| 485 | special_s_hold | special_s |
+| 486 | special_s_dash | special_s |
+| 487 | special_s_attack | special_s |
+| 488 | special_s_end | special_s |
+| 489 | special_hi_2 | special_hi |
+| 490 | special_hi_3 | special_hi |
+| 491 | special_hi_4 | special_hi |
+| 492 | special_lw_hit | special_lw |
+| 493 | final_hit | final |
+| 494 | final_move | final |
+| 495 | final_attack | final |
+| 496 | final_fall | final |
+| 497 | final_end | final |
 
 ### diddy
 
@@ -1106,6 +1918,138 @@ fighter's own; `status_group` groups them by name.
 | 509 | final_ready_end | final |
 | 510 | final_end | final |
 
+### lucas
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_fire | special_n |
+| 483 | special_n_end | special_n |
+| 484 | special_hi_hold | special_hi |
+| 485 | special_hi_end | special_hi |
+| 486 | special_hi_attack | special_hi |
+| 487 | special_hi_reflect | special_hi |
+| 488 | special_hi_again | special_hi |
+| 489 | special_lw_hold | special_lw |
+| 490 | special_lw_hit | special_lw |
+| 491 | special_lw_end | special_lw |
+| 492 | final_attack | final |
+
+### sonic
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_homing_start | special_n |
+| 482 | special_n_homing | special_n |
+| 483 | special_n_fail | special_n |
+| 484 | special_n_rebound | special_n |
+| 485 | special_n_landing | special_n |
+| 486 | special_n_cancel | special_n |
+| 487 | special_n_hit | special_n |
+| 488 | special_s_hold | special_s |
+| 489 | special_s_hold_jump | special_s |
+| 490 | special_s_dash | special_s |
+| 491 | special_s_end | special_s |
+| 492 | special_s_turn | special_s |
+| 493 | special_s_rebound | special_s |
+| 494 | spin_jump | special |
+| 495 | special_hi_jump | special_hi |
+| 496 | special_lw_hold | special_lw |
+| 497 | special_lw_end | special_lw |
+| 498 | final_end | final |
+
+### dedede
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_loop | special_n |
+| 482 | special_n_end | special_n |
+| 483 | special_n_swallow_wait | special_n |
+| 484 | special_n_swallow | special_n |
+| 485 | special_n_eat_wait | special_n |
+| 486 | special_n_eat_wait_jump | special_n |
+| 487 | special_n_eat_wait_fall | special_n |
+| 488 | special_n_eat_walk | special_n |
+| 489 | special_n_eat_jump1 | special_n |
+| 490 | special_n_eat_jump2 | special_n |
+| 491 | special_n_eat_fall | special_n |
+| 492 | special_n_eat_wait_pass | special_n |
+| 493 | special_n_eat_pass | special_n |
+| 494 | special_n_eat_landing | special_n |
+| 495 | special_n_eat_turn | special_n |
+| 496 | special_n_eat_turn_air | special_n |
+| 497 | special_n_drink_item | special_n |
+| 498 | special_n_spit | special_n |
+| 499 | special_n_shot_object_hit | special_n |
+| 500 | special_s_miss | special_s |
+| 501 | special_s_get | special_s |
+| 502 | special_hi_jump | special_hi |
+| 503 | special_hi_landing | special_hi |
+| 504 | special_hi_hit | special_hi |
+| 505 | special_hi_failure | special_hi |
+| 506 | special_hi_turn | special_hi |
+| 507 | special_lw_wait | special_lw |
+| 508 | special_lw_walk | special_lw |
+| 509 | special_lw_turn | special_lw |
+| 510 | special_lw_jump_squat | special_lw |
+| 511 | special_lw_jump | special_lw |
+| 512 | special_lw_pass | special_lw |
+| 513 | special_lw_fall | special_lw |
+| 514 | special_lw_landing | special_lw |
+| 515 | special_lw_attack | special_lw |
+| 516 | final_ready | final |
+| 517 | final_scene01 | final |
+| 518 | final_scene02 | final |
+| 519 | final_scene03 | final |
+| 520 | final_end | final |
+
+### pikmin
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | final_fly | final |
+| 482 | final_wait | final |
+| 483 | final_fall | final |
+| 484 | final_end | final |
+| 485 | special_hi_wait | special_hi |
+| 486 | special_hi_landing | special_hi |
+| 487 | special_hi_end | special_hi |
+
+### lucario
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_max | special_n |
+| 483 | special_n_shoot | special_n |
+| 484 | special_n_cancel | special_n |
+| 485 | special_s_throw | special_s |
+| 486 | special_hi_rush | special_hi |
+| 487 | special_hi_rush_end | special_hi |
+| 488 | special_hi_bound | special_hi |
+| 489 | special_lw_split | special_lw |
+| 490 | special_lw_appear | special_lw |
+| 491 | special_lw_end | special_lw |
+| 492 | final_entry | final |
+| 493 | final_hold | final |
+| 494 | final_attack | final |
+| 495 | final_end | final |
+
+### robot
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_s_attack | special_s |
+| 482 | special_s_end | special_s |
+| 483 | special_hi_keep | special_hi |
+| 484 | special_hi_attack | special_hi |
+| 485 | special_hi_item_throw | special_hi |
+| 486 | special_hi_item_shoot_air | special_hi |
+| 487 | special_lw_hold | special_lw |
+| 488 | special_lw_end | special_lw |
+| 489 | final_loop | final |
+| 490 | final_end | final |
+
 ### toonlink
 
 No table of its own; the game reuses `link`'s table (`kinds.STATUS_BASE`).
@@ -1119,6 +2063,20 @@ No table of its own; the game reuses `link`'s table (`kinds.STATUS_BASE`).
 | 485 | special_lw_blast | special_lw |
 | 486 | final_dash | final |
 | 487 | final_combo | final |
+
+### wolf
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_hi_rush | special_hi |
+| 482 | special_hi_rush_end | special_hi |
+| 483 | special_hi_bound | special_hi |
+| 484 | special_lw_loop | special_lw |
+| 485 | special_lw_hit | special_lw |
+| 486 | special_lw_end | special_lw |
+| 487 | final_jump | final |
+| 488 | final_control | final |
+| 489 | final_end | final |
 
 ### murabito
 
@@ -1160,17 +2118,533 @@ No table of its own; the game reuses `link`'s table (`kinds.STATUS_BASE`).
 | 514 | final_happy | final |
 | 515 | final_end | final |
 
-### falco
+### rockman
 
 | id | name | group |
 | --- | --- | --- |
-| 481 | special_s_fall_landing | special_s |
-| 482 | special_hi_rush | special_hi |
-| 483 | special_hi_rush_end | special_hi |
-| 484 | special_hi_bound | special_hi |
-| 485 | final_ready | final |
-| 486 | final_scene01 | final |
-| 487 | final_end | final |
+| 481 | special_lw_shoot | special_lw |
+| 482 | special_hi_jump | special_hi |
+| 483 | rockbuster_shoot_wait | attack |
+| 484 | rockbuster_shoot_walk | attack |
+| 485 | rockbuster_shoot_walk_brake | attack |
+| 486 | rockbuster_shoot_turn | attack |
+| 487 | rockbuster_shoot_jump_squat | attack |
+| 488 | rockbuster_shoot_jump | attack |
+| 489 | rockbuster_shoot_air | attack |
+| 490 | rockbuster_shoot_landing | attack |
+| 491 | final_inhale | final |
+| 492 | final_scene01 | final |
+| 493 | final_scene02 | final |
+| 494 | final_scene05 | final |
+| 495 | final_end | final |
+
+### wiifit
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_shoot | special_n |
+| 483 | special_n_cancel | special_n |
+| 484 | special_n_jump_cancel | special_n |
+| 485 | special_n_end | special_n |
+| 486 | special_s_jump | special_s |
+| 487 | special_s_heading | special_s |
+| 488 | special_hi_jump | special_hi |
+| 489 | special_hi_end | special_hi |
+| 490 | special_lw_breath | special_lw |
+| 491 | special_lw_success | special_lw |
+| 492 | special_lw_failure | special_lw |
+| 493 | final_hold | final |
+| 494 | final_end | final |
+
+### rosetta
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_charge | special_n |
+| 482 | special_n_shoot | special_n |
+| 483 | special_n_return | special_n |
+| 484 | special_hi_jump | special_hi |
+| 485 | special_hi_end | special_hi |
+
+### littlemac
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_start | special_n |
+| 482 | special_n_max_dash | special_n |
+| 483 | special_n_max_dash_turn | special_n |
+| 484 | special_n_max_dash_end | special_n |
+| 485 | special_n_dash | special_n |
+| 486 | special_n_dash_turn | special_n |
+| 487 | special_n2 | special_n |
+| 488 | special_s_jump | special_s |
+| 489 | special_s_jump_end | special_s |
+| 490 | special_s_blow | special_s |
+| 491 | special_s_blow_end | special_s |
+| 492 | special_hi_start | special_hi |
+| 493 | special_hi_jump | special_hi |
+| 494 | special_lw_hit | special_lw |
+| 495 | final_dash | final |
+| 496 | final_dash_end | final |
+| 497 | final_hit | final |
+| 498 | final_attack | final |
+| 499 | final_end | final |
+
+### gekkouga
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_shot | special_n |
+| 483 | special_n_max_start | special_n |
+| 484 | special_n_max_shot | special_n |
+| 485 | special_s_attack | special_s |
+| 486 | special_s_end | special_s |
+| 487 | special_hi_loop | special_hi |
+| 488 | special_hi_wall_damage | special_hi |
+| 489 | special_hi_end | special_hi |
+| 490 | special_lw_hit | special_lw |
+| 491 | special_lw_attack | special_lw |
+| 492 | special_lw_end | special_lw |
+| 493 | special_lw_landing | special_lw |
+| 494 | special_lw_bound | special_lw |
+| 495 | final_wait | final |
+| 496 | final_end | final |
+
+### palutena
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_hi_2 | special_hi |
+| 482 | special_hi_3 | special_hi |
+| 483 | special_lw_attack | special_lw |
+| 484 | special_lw_reflect | special_lw |
+| 485 | final_wait | final |
+| 486 | final_beam_start | final |
+| 487 | final_beam | final |
+| 488 | final_beam_end | final |
+
+### pacman
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_shoot | special_n |
+| 483 | special_n_cancel | special_n |
+| 484 | special_n_jump_cancel | special_n |
+| 485 | special_s_start | special_s |
+| 486 | special_s_loop | special_s |
+| 487 | special_s_change | special_s |
+| 488 | special_s_move | special_s |
+| 489 | special_s_return | special_s |
+| 490 | special_s_dash | special_s |
+| 491 | special_s_reflect_fall | special_s |
+| 492 | special_hi_loop | special_hi |
+| 493 | special_hi_end | special_hi |
+| 494 | final_move | final |
+| 495 | final_end | final |
+
+### reflet
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_cancel | special_n |
+| 483 | special_n_jump_cancel | special_n |
+| 484 | special_n_shoot | special_n |
+| 485 | special_n_tron_start | special_n |
+| 486 | special_n_tron_hold | special_n |
+| 487 | special_n_tron_end | special_n |
+| 488 | special_hi_2 | special_hi |
+| 489 | special_hi_fail | special_hi |
+| 490 | special_lw_capture | special_lw |
+| 491 | special_lw_end | special_lw |
+| 492 | final_start | final |
+| 493 | final_fail | final |
+| 494 | final_ready | final |
+| 495 | final_end | final |
+| 496 | final_chrom_entry | final |
+| 497 | final_chrom_dash | final |
+| 498 | final_chrom_launch | final |
+| 499 | final_chrom_miss | final |
+| 500 | final_chrom_rush | final |
+| 501 | final_chrom_ready | final |
+| 502 | final_chrom_attack | final |
+| 503 | final_chrom_exit | final |
+| 504 | resurrection_thundersword | special |
+| 505 | resurrection_book | special |
+| 506 | final_hit | final |
+| 507 | final_move | final |
+| 508 | final_attack | final |
+
+### shulk
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_action | special_n |
+| 482 | special_s_jump | special_s |
+| 483 | special_s_fall | special_s |
+| 484 | special_s_landing | special_s |
+| 485 | special_hi_add | special_hi |
+| 486 | special_lw_hit | special_lw |
+| 487 | special_lw_n | special_lw |
+| 488 | special_lw_attack | special_lw |
+| 489 | final_ready | final |
+| 490 | final_scene_entry | final |
+| 491 | final_scene_attack | final |
+| 492 | final_end | final |
+
+### koopajr
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_shoot | special_n |
+| 483 | special_s_dash | special_s |
+| 484 | special_s_jump | special_s |
+| 485 | special_s_spin_turn | special_s |
+| 486 | special_s_hit_wall | special_s |
+| 487 | special_hi_shoot | special_hi |
+| 488 | special_hi_fall | special_hi |
+| 489 | special_hi_attack | special_hi |
+| 490 | special_hi_escape | special_hi |
+| 491 | special_hi_damage_end | special_hi |
+| 492 | special_hi_landing | special_hi |
+| 493 | final_draw | final |
+| 494 | final_end | final |
+
+### duckhunt
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_hi_fly | special_hi |
+| 482 | special_hi_end | special_hi |
+| 483 | closing_ear | special |
+| 484 | final_ready | final |
+| 485 | final_scene01 | final |
+| 486 | final_scene02 | final |
+| 487 | final_scene03 | final |
+| 488 | final_scene04 | final |
+| 489 | final_scene05 | final |
+| 490 | final_end | final |
+
+### ryu
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | attack_near | attack |
+| 482 | attack_command1 | attack |
+| 483 | attack_command2 | attack |
+| 484 | turn_auto | move |
+| 485 | squat_turn_auto | move |
+| 486 | walk_back | move |
+| 487 | walk_brake_back | move |
+| 488 | miss_foot_back | special |
+| 489 | dash_back | move |
+| 490 | turn_run_back | move |
+| 491 | special_n_command | special_n |
+| 492 | special_n2_command | special_n |
+| 493 | special_s_loop | special_s |
+| 494 | special_s_end | special_s |
+| 495 | special_s_command | special_s |
+| 496 | special_hi_jump | special_hi |
+| 497 | special_hi_fall | special_hi |
+| 498 | special_hi_landing | special_hi |
+| 499 | special_air_hi_end | special_hi |
+| 500 | special_hi_command | special_hi |
+| 501 | special_lw_attack | special_lw |
+| 502 | special_lw_attack_turn | special_lw |
+| 503 | special_lw_step_f | special_lw |
+| 504 | special_lw_step_b | special_lw |
+| 505 | final_jump | final |
+| 506 | final_fall | final |
+| 507 | final_landing | final |
+| 508 | final_air_end | final |
+| 509 | final_hit | final |
+| 510 | final2 | final |
+| 511 | final2_fall | final |
+| 512 | final2_landing | final |
+| 513 | final2_air_end | final |
+
+### ken
+
+No table of its own; the game reuses `ryu`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | attack_near | attack |
+| 482 | attack_command1 | attack |
+| 483 | attack_command2 | attack |
+| 484 | turn_auto | move |
+| 485 | squat_turn_auto | move |
+| 486 | walk_back | move |
+| 487 | walk_brake_back | move |
+| 488 | miss_foot_back | special |
+| 489 | dash_back | move |
+| 490 | turn_run_back | move |
+| 491 | special_n_command | special_n |
+| 492 | special_n2_command | special_n |
+| 493 | special_s_loop | special_s |
+| 494 | special_s_end | special_s |
+| 495 | special_s_command | special_s |
+| 496 | special_hi_jump | special_hi |
+| 497 | special_hi_fall | special_hi |
+| 498 | special_hi_landing | special_hi |
+| 499 | special_air_hi_end | special_hi |
+| 500 | special_hi_command | special_hi |
+| 501 | special_lw_attack | special_lw |
+| 502 | special_lw_attack_turn | special_lw |
+| 503 | special_lw_step_f | special_lw |
+| 504 | special_lw_step_b | special_lw |
+| 505 | final_jump | final |
+| 506 | final_fall | final |
+| 507 | final_landing | final |
+| 508 | final_air_end | final |
+| 509 | final_hit | final |
+| 510 | final2 | final |
+| 511 | final2_fall | final |
+| 512 | final2_landing | final |
+| 513 | final2_air_end | final |
+
+### cloud
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_s2 | special_s |
+| 482 | special_s3 | special_s |
+| 483 | special_hi2 | special_hi |
+| 484 | special_hi2_fall | special_hi |
+| 485 | special_hi2_landing | special_hi |
+| 486 | special_lw_charge | special_lw |
+| 487 | special_lw_end | special_lw |
+| 488 | final_dash | final |
+| 489 | final_dash_end | final |
+| 490 | final_hit | final |
+| 491 | final_move | final |
+| 492 | final_attack | final |
+| 493 | final_fall | final |
+| 494 | final_end | final |
+| 495 | final2 | final |
+| 496 | final2_dash | final |
+| 497 | final2_dash_end | final |
+| 498 | final2_hit | final |
+| 499 | final2_move | final |
+| 500 | final2_attack | final |
+| 501 | final2_fall | final |
+| 502 | final2_end | final |
+
+### kamui
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_hold | special_n |
+| 482 | special_n_shoot | special_n |
+| 483 | special_n_bite | special_n |
+| 484 | special_s_jump_end | special_s |
+| 485 | special_s_attack | special_s |
+| 486 | special_s_attack_end | special_s |
+| 487 | special_s_wall | special_s |
+| 488 | special_s_wall_end | special_s |
+| 489 | special_s_wall_attack_f | special_s |
+| 490 | special_s_wall_attack_b | special_s |
+| 491 | special_s_wall_jump | special_s |
+| 492 | special_s_wall_attack_f_landing | special_s |
+| 493 | special_s_wall_attack_b_landing | special_s |
+| 494 | special_lw_hit | special_lw |
+| 495 | final_ready | final |
+| 496 | final_scene_entry | final |
+| 497 | final_scene_attack | final |
+| 498 | final_scene_attack_wait | final |
+| 499 | final_end | final |
+
+### bayonetta
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | attack_air_f | attack_air |
+| 482 | batwithin | special |
+| 483 | special_lw_batwithin | special_lw |
+| 484 | special_n_charge | special_n |
+| 485 | special_n_fire | special_n |
+| 486 | special_n_end | special_n |
+| 487 | special_s_hold_end | special_s |
+| 488 | special_air_s_u | special_s |
+| 489 | special_air_s_d | special_s |
+| 490 | special_air_s_d_hit | special_s |
+| 491 | special_air_s_d_landing | special_s |
+| 492 | special_air_s_wall_end | special_s |
+| 493 | special_hi_jump | special_hi |
+| 494 | final_start | final |
+| 495 | final_scene01 | final |
+| 496 | final_end | final |
+| 497 | final_end_after | final |
+
+### inkling
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_shoot | special_n |
+| 482 | special_n_end | special_n |
+| 483 | special_s_walk | special_s |
+| 484 | special_s_walk_turn | special_s |
+| 485 | special_s_dash | special_s |
+| 486 | special_s_run | special_s |
+| 487 | special_s_run_turn | special_s |
+| 488 | special_s_stop_wall | special_s |
+| 489 | special_s_end | special_s |
+| 490 | special_s_jump_end | special_s |
+| 491 | special_hi_jump | special_hi |
+| 492 | special_hi_rot | special_hi |
+| 493 | special_hi_stop_ceil | special_hi |
+| 494 | special_hi_fall | special_hi |
+| 495 | special_lw_throw | special_lw |
+| 496 | special_lw_empty | special_lw |
+| 497 | charge_ink_start | special |
+| 498 | charge_ink | special |
+| 499 | charge_ink_end | special |
+
+### ridley
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_charge | special_n |
+| 482 | special_n_shoot | special_n |
+| 483 | special_n_failure | special_n |
+| 484 | special_s_failure | special_s |
+| 485 | special_s_catch | special_s |
+| 486 | special_s_fall | special_s |
+| 487 | special_s_fall_jump | special_s |
+| 488 | special_s_drag | special_s |
+| 489 | special_s_drag_f | special_s |
+| 490 | special_s_drag_wall | special_s |
+| 491 | special_s_drag_cliff | special_s |
+| 492 | special_s_drag_jump | special_s |
+| 493 | special_s_cut | special_s |
+| 494 | special_hi_hover | special_hi |
+| 495 | special_hi_charge_start | special_hi |
+| 496 | special_hi_charge_f | special_hi |
+| 497 | special_hi_charge_b | special_hi |
+| 498 | special_hi_charge_hi | special_hi |
+| 499 | special_hi_charge_lw | special_hi |
+| 500 | special_hi_stop_ceil | special_hi |
+| 501 | special_hi_stop_wall | special_hi |
+| 502 | special_hi_landing | special_hi |
+| 503 | special_hi_end | special_hi |
+| 504 | special_lw_finish | special_lw |
+| 505 | final_dash | final |
+| 506 | final_dash_end | final |
+| 507 | final_ready | final |
+| 508 | final_scene01 | final |
+| 509 | final_scene02 | final |
+| 510 | final_scene03 | final |
+| 511 | final_scene04 | final |
+| 512 | final_scene05 | final |
+| 513 | final_end | final |
+
+### simon
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | attack_lw32 | attack |
+| 482 | attack_lw32_landing | attack |
+| 483 | attack_hold_start | attack |
+| 484 | attack_hold | attack |
+| 485 | attack_hold_end | attack |
+| 486 | special_s2 | special_s |
+| 487 | final_ready | final |
+| 488 | final_scene01 | final |
+| 489 | final_scene02 | final |
+| 490 | final_scene03 | final |
+| 491 | final_end | final |
+
+### richter
+
+No table of its own; the game reuses `simon`'s table (`kinds.STATUS_BASE`).
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | attack_lw32 | attack |
+| 482 | attack_lw32_landing | attack |
+| 483 | attack_hold_start | attack |
+| 484 | attack_hold | attack |
+| 485 | attack_hold_end | attack |
+| 486 | special_s2 | special_s |
+| 487 | final_ready | final |
+| 488 | final_scene01 | final |
+| 489 | final_scene02 | final |
+| 490 | final_scene03 | final |
+| 491 | final_end | final |
+
+### krool
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_n_suction | special_n |
+| 482 | special_n_loop | special_n |
+| 483 | special_n_end | special_n |
+| 484 | special_n_swallow | special_n |
+| 485 | special_n_spit | special_n |
+| 486 | special_s_throw | special_s |
+| 487 | special_s_catch | special_s |
+| 488 | special_s_failure | special_s |
+| 489 | special_s_get | special_s |
+| 490 | special_hi_start | special_hi |
+| 491 | special_hi | special_hi |
+| 492 | special_hi_air_end | special_hi |
+| 493 | special_hi_fall | special_hi |
+| 494 | special_hi_landing | special_hi |
+| 495 | special_lw_hit | special_lw |
+| 496 | special_lw_turn | special_lw |
+| 497 | final_dash | final |
+| 498 | final_dash_end | final |
+| 499 | final_ready | final |
+| 500 | final_scene01 | final |
+| 501 | final_scene02 | final |
+| 502 | final_scene03 | final |
+| 503 | final_scene04 | final |
+| 504 | final_end | final |
+
+### shizue
+
+| id | name | group |
+| --- | --- | --- |
+| 516 | special_s_start | special_s |
+| 517 | special_s_reel | special_s |
+| 518 | special_s_hook | special_s |
+| 519 | special_s_hit | special_s |
+| 520 | special_s_catch_wait | special_s |
+| 521 | special_s_cut | special_s |
+| 522 | special_s_throw | special_s |
+| 523 | special_s_pickup | special_s |
+| 524 | special_s_end | special_s |
+| 525 | special_lw_set | special_lw |
+| 526 | special_lw_failure | special_lw |
+| 527 | special_lw_fire | special_lw |
+
+### gaogaen
+
+| id | name | group |
+| --- | --- | --- |
+| 481 | special_s_throw | special_s |
+| 482 | special_s_shoulder | special_s |
+| 483 | special_s_lariat | special_s |
+| 484 | special_s_failure | special_s |
+| 485 | special_s_end | special_s |
+| 486 | special_hi_turn | special_hi |
+| 487 | special_hi_fall | special_hi |
+| 488 | special_hi_loop | special_hi |
+| 489 | special_hi_end | special_hi |
+| 490 | special_hi_bound | special_hi |
+| 491 | special_lw_hit | special_lw |
+| 492 | special_lw_turn | special_lw |
+| 493 | final_dash | final |
+| 494 | final_dash_end | final |
+| 495 | final_ready | final |
+| 496 | final_scene01 | final |
+| 497 | final_scene02 | final |
+| 498 | final_scene03 | final |
+| 499 | final_end | final |
 
 ## Status groups
 

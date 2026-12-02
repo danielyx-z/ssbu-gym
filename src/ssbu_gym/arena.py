@@ -315,7 +315,7 @@ def main(argv=None) -> int:
     i = sub.add_parser("init", help="start a new submission folder that already runs")
     i.add_argument("name")
     i.add_argument("--character", default="donkey",
-                   help=f"your fighter (default: donkey); one of {', '.join(rules.CHARACTERS)}")
+                   help="your fighter, e.g. mario (default: donkey); the names are listed in README.md")
     i.add_argument("--template", choices=participant.TEMPLATES, default=None,
                    help="bc (default): the Donkey Kong behavioural clone; rushdown: a hand-written bot to edit; "
                         "net: a numpy neural network to put your weights in")

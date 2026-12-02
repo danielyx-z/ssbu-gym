@@ -28,7 +28,7 @@ import numpy as np
 
 from ssbu_gym.env import gym_action, gym_obs
 from ssbu_gym import objects as objects_mod
-from ssbu_gym import stages
+from ssbu_gym import set_state, stages
 from ssbu_gym import kinds
 from ssbu_gym import rules
 from ssbu_gym.memory import status_kinds
@@ -421,19 +421,28 @@ class Duel:
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         """Start a fresh episode with both fighters at their spawn points.
 
+        ``options={"set_state": {side: spec}}`` (side 0 = player 1) places fighters instead, see
+        :mod:`ssbu_gym.set_state`.
+
         A reset right after a death hands back a fighter that is still
         respawning at the stage centre, so the reset is repeated (from a live
         state the next one is clean) up to ``RESET_ATTEMPTS`` times.
         """
         self._release()                      # no held input leaks across episodes
+        placed = None
+        if options and options.get("set_state") is not None:
+            placed = set_state.parse(options["set_state"])
+            options = dict(options, set_state=placed)
         for attempt in range(1, self.RESET_ATTEMPTS + 1):
             _, info = self._reset_once(seed, options)
             self._snap = self.env.last_snapshot
-            if self.at_spawn(self._snap) and self._humans_waiting(self._snap):
+            if placed or (self.at_spawn(self._snap) and self._humans_waiting(self._snap)):
                 break
         info["reset_attempts"] = attempt
         info["reset_at_spawn"] = self.at_spawn(self._snap)
-        info["reset_settle_steps"] = self._settle()
+        if placed:
+            set_state.check(self._snap, placed)
+        info["reset_settle_steps"] = 0 if placed else self._settle()
         self._tracker.reset()
         self._refresh_objects()
         self.keeper.reset(self._snap)

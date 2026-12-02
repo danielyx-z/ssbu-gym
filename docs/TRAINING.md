@@ -42,19 +42,48 @@ The default reward is the change in the learner's `state["score"]["score"]` from
 the tournament tiebreak `dealt − taken + 500 × (their deaths − yours)`. Pass `reward=callable(previous_state, state)` for
 your own. A game is won on stocks first, then lower damage, so reward survival and stock-taking, not only damage.
 
-## 4. Restart a worn-out game
+## 4. Set state
+
+Start an episode from a situation you pick, to drill recovery, edgeguarding or kill setups:
+
+```python
+# you are off stage and low; the opponent waits near the ledge at 60 %
+obs, info = env.reset(options={"set_state": {
+    "self":     {"x": 120, "y": -10, "damage": 80},
+    "opponent": {"x": 70, "damage": 60, "facing": "right"},
+}})
+```
+
+| Key | Meaning | Default | Range |
+|---|---|---|---|
+| `x`, `y` | position; Final Destination's ledges are at x = ±83.6, the floor at y = 0 | your spawn (x = ±36, y = 0) | x ±200, y -80 to 150 |
+| `damage` | percent | 0 | 0 to 999 |
+| `vx`, `vy` | speed in units per frame, airborne only; not hitstun, you can still act | 0 | ±10 |
+| `helpless` | start in the helpless fall (no jump or special left to recover with) | False | |
+| `facing` | `"left"` or `"right"` | towards the centre | |
+
+* A fighter you leave out starts as usual. It applies to that one reset only.
+* A fighter above the floor or past a ledge starts in the air. `y` below 0 is only allowed past a ledge.
+* The first observation is a few frames after placement, so a falling or moving fighter has already moved a little.
+* Not settable: stocks, shield, jumps used, resources and the current move.
+* With `Duel` directly, the keys are the sides: `duel.reset(options={"set_state": {0: {...}, 1: {...}}})`.
+* The tournament always starts from the normal spawns.
+* Needs a runtime with the set-state patch: run `ssbu-arena runtime apply` and `runtime build`. If it is missing,
+  `reset()` raises an error saying so.
+
+## 5. Restart a worn-out game
 
 Each launch gives a fighter about 100 deaths (the game's own wide stock count; an in-fight reset does not refill it). Then
 the game ends its fight and every reset fails. `TrainEnv.reset()` checks `game.worn_out()`, closes the Duel, calls
 `game.restart()` and makes a new Duel automatically. `game.restart()` takes about 40 s. If you keep your own `Duel` or
 `make_env`, check `game.worn_out()` between games and restart after closing.
 
-## 5. No decision timeout
+## 6. No decision timeout
 
 `TrainEnv` passes `decision_timeout=None` to the Duel: a slow learner does not get a neutral action. The tournament's
 250 ms budget is still enforced by `ssbu-arena check` and the match; keep `act` fast in the exported bot.
 
-## 6. Other characters
+## 7. Other characters
 
 Both fighters default to Donkey Kong. Pick fighters in the match string:
 
@@ -67,7 +96,7 @@ with launch.Game(launch.solo_match(7, "samus", "mario"), speed=4) as game:
 fixed when the game starts; to change it, restart the game with a different match. `state["obs"]` is built the same way for
 every character, and `status_group` is character-independent, so a policy can work across fighters.
 
-## 7. Self-play
+## 8. Self-play
 
 Start a two-human game and pass the opponent policy:
 
@@ -80,14 +109,14 @@ You are player 1; `opponent` is player 2. The opponent can be any object with `r
 with sides alternating, use `ssbu-arena run mybot --opponent other_bot.zip` or `match.play_match`; `TrainEnv` trains one
 side only.
 
-## 8. `make_env` is not the tournament env
+## 9. `make_env` is not the tournament env
 
 `game.make_env()` is the older single-agent env: it needs a game started against the CPU, its `obs` is the 112-float
 vector, and its default reward is `reward_mode="combat"` (damage/KO terms, not the tournament score). It does not give you
 `info["state"]`. Use `make_train_env` when you want the tournament state and score; use `make_env` only for a simple
 fixed-reward loop.
 
-## 9. Extra state features
+## 10. Extra state features
 
 `obs` is 112 floats, but `info["state"]` has more. Build extra features from:
 
@@ -104,7 +133,7 @@ fixed-reward loop.
 The full field list is in [`docs/STATES.md`](STATES.md). Not available: hurtboxes, move staling, grab escape progress, and
 stored resources of other fighters.
 
-## 10. Export to numpy, then submit
+## 11. Export to numpy, then submit
 
 ```python
 from ssbu_gym import nn
@@ -137,7 +166,7 @@ Things that go wrong when moving from training to a submission:
   submit. `nn.mlp` and `nn.gru_last` follow torch to about 1e-7; a custom layer you wrote yourself is the usual source of
   a mismatch.
 
-## 11. One game per machine
+## 12. One game per machine
 
 `launch.Game` stops any host game it finds and uses fixed `/dev/shm` files (`ssbu_state.bin`, `ssbu_pads.bin`,
 `ssbu_control.bin`, `ssbu_gate.bin`). A second launch kills the first game. `game_pids()` ignores games inside containers,

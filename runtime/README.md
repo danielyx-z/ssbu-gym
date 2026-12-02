@@ -15,6 +15,7 @@ does not have. They are in `patches/` as a `git am` series made against the upst
 | `SSBU_SPEED=<n>` | run n times faster (use 4) |
 | `SSBU_FIXED_SEED=<n>`, command 1 | seed the match RNG; a reset can re-seed |
 | `SSBU_PAD_FROM_CTL=1` | pads come from shared memory (`/dev/shm/ssbu_pads.bin`, two players), not an OS device |
+| set state, commands 5, 6, 8 | a reset can place either fighter with a damage and a speed ([`docs/TRAINING.md`](../docs/TRAINING.md)) |
 | `SSBU_RL_P2SLOT=1` | a human player 2 gets controller slot 1, so pad 1 drives it alone |
 | `SSBU_INPUT_NO_FOCUS=1` | input stays live when the window has no focus |
 | `SSBU_RL_DETERMINISTIC_RESET=<mask>` (default 63) | same seed, same episode: seeds every random generator of the game from the episode seed (and re-seeds the one a racing thread uses every frame), restarts the frame clock, forces WAIT and the spawn points one frame after the reset, restores each fighter's match history (the attack record ring behind move staling), and puts player 1 on the +x side |
@@ -51,7 +52,7 @@ If you build the game after applying (the full `scripts/setup.py` build), the pa
 
 * The series applies cleanly to `BASE` with `git am --3way` (tested by `tests/test_runtime.py`, in a clone).
 * Every changed C file compiles with clang using the build's own flags.
-* The host binary rebuilt from the public series passed the 26 live tests run on it (`SSBU_LIVE=1 pytest
+* The host binary rebuilt from patches 0001 to 0003 passed the 26 live tests run on it (`SSBU_LIVE=1 pytest
   tests/test_live_game.py`), against a game library built before the patches; a from-scratch build on another machine has
   not been tried.
 * The hosted runner image uses this series.
