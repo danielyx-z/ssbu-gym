@@ -24,6 +24,7 @@ to what it has (ultimately the address).
 ssbu-arena submit mybot                          # a folder is checked and packed; a zip is sent as is
 ssbu-arena submit mybot --opponent cpu:9:robot
 ssbu-arena submit mybot --seconds 30            # a shorter game: 5 to 180 seconds of game time
+ssbu-arena submit mybot --hd                    # a 1280x720 video (about 20 MB a minute, slower); default 640x360
 ```
 
 That is all: the server defaults to the organiser's (`--server` or `SSBU_RUNNER_URL` change it), and `submit` waits for the
