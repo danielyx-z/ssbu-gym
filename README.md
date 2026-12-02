@@ -8,7 +8,7 @@ buttons. It runs on [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-rec
 You don't need the game for this part.
 
 ```bash
-git clone <repo url> ssbu-gym
+git clone https://github.com/danielyx-z/ssbu-gym.git
 cd ssbu-gym
 ./setup.sh
 . .venv/bin/activate
