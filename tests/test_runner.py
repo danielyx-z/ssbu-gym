@@ -331,12 +331,12 @@ class AdmissionTest(unittest.TestCase):
             with self.subTest(**kw), self.assertRaises(runner.RunnerError):
                 runner.Config(**kw)
 
-    def test_defaults_fit_the_three_stock_five_minute_rules(self):
+    def test_defaults_fit_the_three_stock_three_minute_rules(self):
         from ssbu_gym import rules
         c = runner.Config(spool=tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, c.spool, True)
         self.assertEqual((c.episodes, c.steps, c.max_match_seconds, c.job_timeout, c.max_video_seconds),
-                         (1, rules.GAME_STEPS, 300.0, 600.0, 60.0))
+                         (1, rules.GAME_STEPS, 300.0, 600.0, 180.0))
         full_game = rules.GAME_STEPS / 90.0 + 3.0               # ~90 decisions/s at speed 4, plus the reset
         self.assertGreaterEqual(c.max_match_seconds, c.episodes * full_game * 1.4)   # the full games, with slack
         self.assertGreaterEqual(c.job_timeout, c.startup_timeout + c.max_match_seconds)
@@ -902,6 +902,30 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.post(z[1], **{"X-Author": "Bo", "X-Device": other})[0], 202)     # another computer, same address
         self.assertEqual(self.post(z[2], **{"X-Author": "Cy", "X-Device": "not hex!"})[0], 202)  # a malformed id is ignored
 
+    def test_a_shorter_game_can_be_asked_for_up_to_the_full_length(self):
+        self.up(steps=5400)
+        for bad in ("4", "181", "abc", "-5", "1e3", "0"):
+            with self.subTest(bad):
+                status, _, body = self.post(policy_zip("x=1", version="1"), **{"X-Seconds": bad})
+                self.assertEqual(status, 400)
+                self.assertIn("from 5 to 180", json.loads(body)["error"])
+        status, _, body = self.post(policy_zip("x=1", version="1"), **{"X-Seconds": "30"})
+        self.assertEqual(status, 202)
+        self.assertEqual(self.svc._jobs[json.loads(body)["job"]].steps, 900)         # 30 s x 30 decisions
+
+    def test_the_one_game_summary_is_in_stocks(self):
+        ep = lambda a_left, b_left: {"void": False, "steps": 900, "end_reason": "stocks",
+                                     "a": {"stocks_left": a_left, "kos": 3 - b_left, "deaths": 3 - a_left, "percent": 40.0},
+                                     "b": {"stocks_left": b_left, "percent": 12.0}}
+        out = {"summary": {"games": {"a": 0, "b": 1, "draws": 0}, "winner": "b", "decided_by": "stocks", "episodes": 1,
+                           "a": {"score": 0}, "b": {"score": 0}, "faults": {"a": 0}},
+               "episodes": [ep(0, 1)], "episodes_requested": 1, "b": "cpu:9:cloud", "time_capped": False, "complete": True,
+               "hosted": {"video": False, "video_truncated": False}}
+        text = runner.Service._summary(out)
+        self.assertIn("stocks left you 0, cpu:9:cloud 1", text)
+        self.assertIn("you took 2, lost 3", text)
+        self.assertNotIn("games:", text)
+
     def test_no_author_falls_back_to_the_address(self):
         self.up()
         self.assertEqual(self.post(policy_zip("x=1", version="1"))[0], 202)
@@ -967,7 +991,7 @@ class HttpTest(unittest.TestCase):
             a = ap.parse_args(["serve"])
             self.assertEqual((a.spool, a.lock, a.host, a.port, a.token_file),
                              ("/data", "/lock/game.lock", "0.0.0.0", 9001, "/run/tokens"))
-            self.assertEqual((a.max_video_seconds, a.max_spool_gb, a.max_match_seconds), (60, 5, 300))
+            self.assertEqual((a.max_video_seconds, a.max_spool_gb, a.max_match_seconds), (180, 5, 300))
             self.assertEqual(ap.parse_args(["serve", "--port", "1"]).port, 1)       # a flag wins
 
     def test_range_parsing(self):

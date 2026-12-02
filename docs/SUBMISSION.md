@@ -74,7 +74,7 @@ If you want randomness, seed it in `reset()` (`np.random.default_rng(seed)`).
 | `frame_skip` | game frames per decision (2) |
 | `projectiles` | weapons, items and stage objects, nearest first (max 32): `pool`, `category` (`weapon`/`item`/`enemy`/`stage`), `kind`, `name` (the game's: `samus_cshot`, `linkbomb`...), `owner` (`self`/`opponent`/`none`), `owner_source`, `x`, `y`, `dx`, `dy`, `vx`, `vy`, `age`, `status`, and `hitboxes` (live ones: `id`, `x`, `y`, `damage`, `size`, `angle`, `kbg`, `fkb`, `bkb`). See `docs/ENVIRONMENT.md`. |
 | `score` | this game from your side: `dealt`, `taken`, `kos` (opponent stocks taken), `deaths` (your stocks lost), `score` (the tiebreak, section 6), `stocks_left`, `percent` (your damage now) |
-| `step`, `max_steps`, `time_left` | decisions taken so far in this game, the game clock (9000 = 5 minutes), and the decisions left on it (`max_steps - step`) |
+| `step`, `max_steps`, `time_left` | decisions taken so far in this game, the game clock (5400 = 3 minutes), and the decisions left on it (`max_steps - step`) |
 
 The whole shape is defined in `ssbu_gym/state_schema.py` (`python -m ssbu_gym.state_schema` prints it;
 `check_state(state)` verifies a state, and the live tests run it on real game states).
@@ -132,8 +132,8 @@ event rules.
 
 | | |
 |---|---|
-| Decision budget | 250 ms per `act()`. A decision that is late is replaced by a neutral action and counted. More than 10% of a game's clock (900 of 9000 decisions) late is a fault (below). |
-| Game length | at most 9000 decisions (the 5-minute clock); less when a fighter loses its 3rd stock. `ssbu-arena run --steps` changes the clock for testing (the result then says `"standard": false`); the tournament manifest pins 9000. A full game takes about 100 s of wall clock at speed 4 with a fast policy. |
+| Decision budget | 250 ms per `act()`. A decision that is late is replaced by a neutral action and counted. More than 10% of a game's clock (900 of 5400 decisions) late is a fault (below). |
+| Game length | at most 5400 decisions (the 3-minute clock); less when a fighter loses its 3rd stock. `ssbu-arena run --steps` changes the clock for testing (the result then says `"standard": false`); the tournament manifest pins 5400. A full game takes about 100 s of wall clock at speed 4 with a fast policy. |
 | Size | 200 MB |
 | Dependencies | numpy and ssbu-gym are present. Anything else must be in your zip. `requires` is informational for now: nothing installs packages for you. |
 | Network and files | The tournament runs your policy in a separate sandboxed process (`ssbu_gym.sandbox`: Landlock + seccomp, Linux 6.7+). It can read only its own submission folder and Python's libraries; it cannot write files, open sockets, read `/dev/shm` or other processes' memory, or exec. Memory is capped (4 GB) and each call has a hard 10 s limit. Write your policy so it only reads files in its own submission folder. |
@@ -149,14 +149,14 @@ games**, so `kos: 6` after two games is 3 + 3, and `deaths` is the other side's 
 The rules are in one place, `ssbu_gym/rules.py`; this section is its prose version.
 
 * **Set-up:** both players are Donkey Kong on Final Destination (`stage=end`), items and hazards off,
-  **3 stocks, 5 minutes**. *(The mirror rule is the current plan, not yet confirmed.)* The game's own rule is left
-  wide (`stock=255,time=999`) and the arena enforces the 3-stock / 5-minute rule in Python: with the real rule in the
+  **3 stocks, 3 minutes**. *(The mirror rule is the current plan, not yet confirmed.)* The game's own rule is left
+  wide (`stock=255,time=999`) and the arena enforces the 3-stock / 3-minute rule in Python: with the real rule in the
   game, its results screen ends the fight and the in-fight reset between games is refused. The HUD shows 255 stocks;
   the score and `stocks_left` / `time_left` are the tournament's.
 * **A game** (one episode) starts with both fighters at their spawn points with 3 stocks and 0 %. It ends at the
   first of:
   * a fighter loses its **3rd stock** (`end_reason: "stocks"`), on the decision it dies;
-  * the **5-minute clock** runs out: 9000 decisions after the start (`"time"`);
+  * the **3-minute clock** runs out: 5400 decisions after the start (`"time"`);
   * the game ends the fight by itself (`"game_end"`). With the game's own rule set wide this means something broke:
     a match does not score it, it restarts the game and replays the game with the same seed (void after repeated
     failures).
@@ -224,7 +224,7 @@ from ssbu_gym import duel, launch, match, submission
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:
     mine = submission.load_policy("my_submission")
     result = match.play_match(mine, duel.CPU(7),
-                              lambda players: game.make_duel(players),   # 3 stocks, 9000 decisions
+                              lambda players: game.make_duel(players),   # 3 stocks, 5400 decisions
                               episodes=4, seed=0)
     print(result.summary())          # games won, points, winner, tiebreak totals
 ```
@@ -240,7 +240,7 @@ with launch.Game(launch.DUEL_MATCH, speed=4) as game:      # two human fighters
 ```
 
 Sides alternate every game with the same seeds. Use `SOLO_MATCH` for the CPU. For a quick test pass
-`max_steps=900` (30 s on the clock) to `make_duel`; the tournament plays the full 9000.
+`max_steps=900` (30 s on the clock) to `make_duel`; the tournament plays the full 5400.
 
 ## 9. Using the sample as a base
 

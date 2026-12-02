@@ -9,8 +9,8 @@ tournament never runs torch; it runs your exported weights with numpy.
 * Linux, a display, and the game built from **your own dump** with the RL runtime patches (the `rl-runtime` branch of the
   `ssbu-recomp` runtime: control block, lockstep gate, fast reset, two virtual pads). No game files are distributed.
   Setup and `ssbu-arena doctor`: `docs/ENVIRONMENT.md`.
-* One game runs about 60 to 90 decisions per second at speed 4 (measured on one machine), so a full 9000-decision game takes roughly 100 to 150 seconds. Plan your
-  training around that; the game is the bottleneck, not the network. Shorter `max_steps` values are fine for training (the tournament uses 9000).
+* One game runs about 60 to 90 decisions per second at speed 4 (measured on one machine), so a full 5400-decision game takes roughly 100 to 150 seconds. Plan your
+  training around that; the game is the bottleneck, not the network. Shorter `max_steps` values are fine for training (the tournament uses 5400).
 
 ## 2. The environment
 
@@ -18,7 +18,7 @@ tournament never runs torch; it runs your exported weights with numpy.
 from ssbu_gym import launch
 
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:       # you (player 1) against a level-7 CPU
-    env = game.make_env(max_steps=9000)                      # a gymnasium.Env
+    env = game.make_env(max_steps=5400)                      # a gymnasium.Env
     obs, info = env.reset(seed=0)
     obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 ```
@@ -32,7 +32,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:       # you (player 1) aga
 * `reward_mode="combat"` (default in `make_env`) pays damage dealt/taken and KOs (its weights are not necessarily the tournament's).
   Shape it as you like; a game is won on **stocks** first (3 each), then lower damage, so reward survival and stock-taking, not just damage.
   The tiebreak score is `dealt - taken + 500 x (kos - deaths)`.
-* Episodes end at `max_steps` (9000 in the tournament = the 5-minute clock), or earlier when a fighter loses its 3rd stock. `state["self"]["stocks_left"]` and `state["time_left"]` are available. The CPU keeps some of its own state between episodes, so two
+* Episodes end at `max_steps` (5400 in the tournament = the 3-minute clock), or earlier when a fighter loses its 3rd stock. `state["self"]["stocks_left"]` and `state["time_left"]` are available. The CPU keeps some of its own state between episodes, so two
   episodes with the same seed are not identical. Train on many episodes, do not rely on exact replays.
 * **Long training runs must restart the game now and then.** Each launch gives a fighter about 100 deaths (the game's
   own wide stock count, which an in-fight reset does not refill); then the game ends its fight and every reset fails.

@@ -28,7 +28,7 @@ from ssbu_gym.memory.memapi import nested_pid
 from ssbu_gym import rules
 
 #: One player against the CPU (player 2 is the CPU, level in ``cpu=``).  The tournament rules are 3 stocks and
-#: 5 minutes (``ssbu_gym.rules``), enforced in Python; the match string carries the game's wide internal rule
+#: 3 minutes (``ssbu_gym.rules``), enforced in Python; the match string carries the game's wide internal rule
 #: (``rules.MATCH_RULES``), because the game ending its own fight blocks the in-fight reset between games.
 SOLO_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=cpu,cpu=7,stage=end,players=2,"
               f"{rules.MATCH_RULES},items=off,hazards=off")
@@ -55,7 +55,7 @@ def duel_match(p1: str = "donkey", p2: str = "donkey") -> str:
 
 
 #: Two pads: both players are driven from the pads block.  The match string carries the game's wide internal
-#: rule (``rules.MATCH_RULES``); 3 stocks and 5 minutes are enforced by the arena, see ``ssbu_gym.rules``.
+#: rule (``rules.MATCH_RULES``); 3 stocks and 3 minutes are enforced by the arena, see ``ssbu_gym.rules``.
 DUEL_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=human,stage=end,players=2,"
               f"{rules.MATCH_RULES},items=off,hazards=off")
 
@@ -568,7 +568,7 @@ class Game:
         RNG, so the same seed gives the same first observation.  One step is ``frame_skip`` game frames.
         An episode is one game of the tournament rules: it ends when a fighter loses its 3rd stock
         (``end_reason == "stocks"``, counted from deaths; ``stocks=None`` turns it off) or after
-        ``max_steps`` decisions (the 5-minute clock).  Close the env before making another one on the same game.
+        ``max_steps`` decisions (the 3-minute clock).  Close the env before making another one on the same game.
         """
         from ssbu_gym.env.gym_env import SSBUGymEnv
         if "p2=cpu" not in self.match:
@@ -590,7 +590,7 @@ class Game:
                   objects_enabled: bool = os.environ.get("SSBU_GYM_NO_OBJECTS") != "1",
                   **env_kwargs):
         """A lockstep :class:`~ssbu_gym.duel.Duel` on this game: one episode is one game of the rules
-        (``stocks`` stocks, ``max_steps`` decisions on the clock; defaults 3 and 9000 = 5 minutes).
+        (``stocks`` stocks, ``max_steps`` decisions on the clock; defaults 3 and 5400 = 3 minutes).
 
         ``players`` is ``(player0, player1)``: each a policy or ``CPU(level)``.
         A decision is ``frame_skip`` game frames (2 = 30 per second of game time).

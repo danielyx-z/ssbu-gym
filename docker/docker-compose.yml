@@ -65,7 +65,7 @@ services:
       SSBU_MENU_SPEED: ${SSBU_MENU_SPEED:-2.5}
       SSBU_MENU_EXTRA_A: ${SSBU_MENU_EXTRA_A:-2}
     command: >-
-      ssbu-arena serve --allow-public --max-video-seconds 60 --max-spool-gb 5
+      ssbu-arena serve --allow-public --max-video-seconds 180 --max-spool-gb 5
       --window ${SSBU_WINDOW:-640x360} --max-match-seconds 600 --job-timeout 900
       ${SSBU_SERVE_ARGS:-}
     volumes:
@@ -110,7 +110,7 @@ services:
   #     prints a random https://....trycloudflare.com address (docker compose logs tunnel-quick | grep trycloudflare);
   #     it changes every start.  For a fixed name use a named tunnel (free Cloudflare account, a domain on Cloudflare):
   #       TUNNEL_TOKEN=... docker compose -f docker/docker-compose.yml --profile tunnel up -d
-  #     Cloudflare's terms limit big video through its CDN: the API and 60 s clips are small, but check them if you expect many.
+  #     Cloudflare's terms limit big video through its CDN: the API and the 3-minute clips (about 15 MB) are small, but check them if you expect many.
   tunnel-quick:
     profiles: ["quick"]
     image: cloudflare/cloudflared:latest

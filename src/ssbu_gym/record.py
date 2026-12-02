@@ -22,14 +22,15 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-MAX_SECONDS = 60                   # the video is the first minute of the match
+MAX_SECONDS = 180                  # the whole of a full 3-minute game
 SAFETY_SECONDS = 5                 # ffmpeg's own hard stop (-t) is the limit plus this
 MAX_BYTES = 50 * 1024 * 1024       # ffmpeg stops writing there (-fs); a bigger file is discarded (60 s is a few MB)
 FALLBACK_REGION = (0, 0, 1280, 720)    # (x, y, width, height) when the window cannot be located
-# constant quality with a bit-rate ceiling: 60 s stay under ~38 MB, so a busy 720p match cannot run into MAX_BYTES
-CAP = ["-maxrate", "5M", "-bufsize", "10M"]
-X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", *CAP]
-NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23", "-b:v", "0", *CAP]
+# Small on purpose (the window is only 640x360): constant quality 32 under a 1.2 Mbit/s ceiling, about 5 MB a minute,
+# against 18 MB at quality 23 and 5 Mbit/s.  A full 3-minute game is ~15 MB and cannot run into MAX_BYTES.
+CAP = ["-maxrate", "1200k", "-bufsize", "2400k"]
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "32", *CAP]
+NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "32", "-b:v", "0", *CAP]
 
 
 @dataclass

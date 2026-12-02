@@ -343,13 +343,20 @@ class Handler(BaseHTTPRequestHandler):
                 parse_opponent(opponent)
             except RunnerError as exc:
                 return self._error(400, str(exc), close=True)
+        steps = 0
+        seconds = (self.headers.get("X-Seconds") or "").strip()
+        if seconds:                                        # a shorter game: whole seconds, 5 up to the server's game length
+            cap = svc.cfg.steps // 30
+            if not re.fullmatch(r"\d{1,4}", seconds) or not 5 <= int(seconds) <= cap:
+                return self._error(400, f"--seconds must be a whole number from 5 to {cap}", close=True)
+            steps = int(seconds) * 30
         tmp = os.path.join(svc.incoming, secrets.token_hex(16))
         try:
-            with svc.uploading(client, hint, opponent, self.peer(), self._device()) as dup:
+            with svc.uploading(client, hint, opponent, self.peer(), self._device(), steps) as dup:
                 if dup is not None:                        # same bytes already known: nothing to read
                     return self._accepted(dup, False, close=True)
                 sha = self._receive(tmp, length)
-                job, created = svc.submit(client, tmp, sha, length, opponent, self.peer(), self._device())
+                job, created = svc.submit(client, tmp, sha, length, opponent, self.peer(), self._device(), steps)
                 return self._accepted(job, created)
         except Rejected as exc:
             self._error(exc.code, exc.message, {"Retry-After": "30"} if exc.code == 429 else None, close=True)

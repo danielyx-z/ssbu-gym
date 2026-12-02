@@ -5,11 +5,11 @@ zip is only unpacked for its manifest, and every run of the policy (the ``check`
 in the sandbox process (``ssbu_gym.sandbox``).  One job runs at a time, under the machine's game lock.
 
 Job life: ``queued -> validating -> (rejected | queued (waiting for the game) -> running -> done | failed)``.
-A match is ``episodes`` games of the tournament rules (3 stocks, 5 minutes; ``ssbu_gym.rules``).  It is capped
+A match is ``episodes`` games of the tournament rules (3 stocks, 3 minutes; ``ssbu_gym.rules``).  It is capped
 at ``max_match_seconds`` of wall clock (game start-up is not part of it but has its own timeout, and the whole job
 has a hard cap).  A capped match is ``time_capped``: dev feedback, never rankable.
 
-Sizing: a full 5-minute game is 9000 decisions.  Measured on the real game at speed 4 with idle policies
+Sizing: a full 3-minute game is 5400 decisions.  Measured on the real game at speed 4 with idle policies
 (2026-12-01, 5 games on a loaded host): 104 to 143 s of wall clock per full game plus a few seconds per reset; a
 slow policy (near the 250 ms budget on some decisions) takes longer.  The default is 2 games and a 300 s cap: on a
 loaded host two full-length games leave almost no margin (raise ``--max-match-seconds`` there); a game that ends on
@@ -72,8 +72,8 @@ class Config:
     max_upload_bytes: int = 50 << 20
     keep_hours: float = 48.0
     opponent: str = "cpu:7"
-    episodes: int = 1                       # games (3 stocks, 5 minutes each)
-    steps: int = arena.EPISODE_STEPS        # decisions on a game's clock (9000 = 5 minutes)
+    episodes: int = 1                       # games (3 stocks, 3 minutes each)
+    steps: int = arena.EPISODE_STEPS        # decisions on a game's clock (5400 = 3 minutes); the most a job may ask for
     seed: int = 0
     max_match_seconds: float = 300.0        # two full-length games (104-143 s each measured)
     startup_timeout: float = 150.0
@@ -119,6 +119,7 @@ class Job:
     has_video: bool = False
     ip: str = ""                             # the caller's network address (the per-network limit)
     device: str = ""                         # a salted hash of the caller's computer id (the per-computer limit)
+    steps: int = 0                           # decisions asked for at submit (--seconds x 30); 0 = the server's default
     opponent: str = ""                       # "cpu:<level>[:<character>]" asked for at submit; "" = the server's default
 
 
@@ -353,10 +354,11 @@ class Service:
     def _active(self, client: str | None = None) -> list:
         return [j for j in self._jobs.values() if j.status in ACTIVE and (client is None or j.client == client)]
 
-    def _duplicate(self, client: str, sha: str, opponent: str = "") -> Job | None:
+    def _duplicate(self, client: str, sha: str, opponent: str = "", steps: int = 0) -> Job | None:
         for j in self._jobs.values():
             if (j.client == client and j.sha256 == sha and j.status != "failed"
-                    and (j.opponent or self.cfg.opponent) == (opponent or self.cfg.opponent)):
+                    and (j.opponent or self.cfg.opponent) == (opponent or self.cfg.opponent)
+                    and (j.steps or self.cfg.steps) == (steps or self.cfg.steps)):
                 return j
         return None
 
@@ -378,11 +380,12 @@ class Service:
             raise Rejected(429, f"at most {self.cfg.per_client_per_hour} submissions per hour")
 
     @contextlib.contextmanager
-    def uploading(self, client: str, sha_hint: str | None = None, opponent: str = "", ip: str = "", device: str = ""):
+    def uploading(self, client: str, sha_hint: str | None = None, opponent: str = "", ip: str = "", device: str = "",
+                  steps: int = 0):
         """Reserve a slot before the body is read.  Yields the existing job when ``sha_hint`` names a
         duplicate (then there is nothing to read); raises ``Rejected(429)`` when over a limit."""
         with self._lock:
-            dup = self._duplicate(client, sha_hint, opponent) if sha_hint else None
+            dup = self._duplicate(client, sha_hint, opponent, steps) if sha_hint else None
             if dup is None:
                 self._check_limits(client, 0, ip, device)
                 self._uploads[client] = self._uploads.get(client, 0) + 1
@@ -398,19 +401,19 @@ class Service:
                         self._uploading[key] -= 1
 
     def submit(self, client: str, tmp_path: str, sha256: str, size: int, opponent: str = "", ip: str = "",
-               device: str = "") -> tuple:
+               device: str = "", steps: int = 0) -> tuple:
         """Queue an uploaded file (inside an ``uploading`` block).  Returns ``(job, created)``; the file
         is moved into the job on success and is the caller's to delete otherwise."""
         why = check_zip(tmp_path)
         if why:
             raise Rejected(400, why)
         with self._lock:
-            dup = self._duplicate(client, sha256, opponent)
+            dup = self._duplicate(client, sha256, opponent, steps)
             if dup is not None:
                 return dup, False
             self._check_limits(client, 1, ip, device)
             job = Job(id=secrets.token_urlsafe(16), client=client, sha256=sha256, size=size, created=self.wall(),
-                      opponent=opponent, ip=ip, device=device)
+                      opponent=opponent, ip=ip, device=device, steps=steps)
             os.makedirs(os.path.dirname(self.path(job.id, "job.json")), mode=0o700)
             os.replace(tmp_path, self.path(job.id, "submission.zip"))
             self._jobs[job.id] = job
@@ -572,6 +575,7 @@ class Service:
         manifest = submission.read_manifest(directory)
         char = manifest.get("character", "donkey")
         opponent = job.opponent or cfg.opponent
+        steps = job.steps or cfg.steps
         level, cpu_char = parse_opponent(opponent)
         matchstr = launch.solo_match(level, char, cpu_char)
         try:
@@ -600,7 +604,7 @@ class Service:
         def make(players):
             if holder["game"] is None:                     # restarted after an infrastructure error
                 start_game()
-            return holder["game"].make_duel(players, max_steps=cfg.steps)
+            return holder["game"].make_duel(players, max_steps=steps)
 
         infra_errors: list = []
 
@@ -648,14 +652,15 @@ class Service:
             d["error"] = ("game/infrastructure failure" if e.void else scrub(e.error, 500)) if e.error else None
             episodes.append(d)
         capped = res.time_capped
+        steps = job.steps or self.cfg.steps
         complete = res.complete and len(res.episodes) == cfg.episodes     # never true when capped
         return {"format": arena.RESULT_FORMAT, "a": "submission", "b": job.opponent or cfg.opponent,
                 "competitors": {"a": {"kind": "submission", "sha256": job.sha256, "name": manifest["name"],
                                       "version": manifest["version"], "character": manifest.get("character", "donkey"),
                                       "author": manifest.get("author", ""), "linkedin": manifest.get("linkedin", "")},
                                 "b": {"spec": job.opponent or cfg.opponent, "kind": "cpu"}},
-                "seed": cfg.seed, "steps_per_episode": cfg.steps, "episodes_requested": cfg.episodes,
-                "rules": dict(rules.RULES, game_steps=cfg.steps, standard=cfg.steps == rules.GAME_STEPS),
+                "seed": cfg.seed, "steps_per_episode": steps, "episodes_requested": cfg.episodes,
+                "rules": dict(rules.RULES, game_steps=steps, standard=steps == rules.GAME_STEPS),
                 "sandbox": True, "fault_penalty": match.FAULT_PENALTY,
                 "score_formula": rules.SCORE_FORMULA,
                 "seconds": seconds, "complete": complete, "time_capped": capped,
@@ -673,9 +678,16 @@ class Service:
         s = out["summary"]
         g = s["games"]
         verdict = {"a": "your bot wins", "b": f"{out['b']} wins", None: "a draw"}[s["winner"]]
-        text = (f"games: your bot {g['a']}, {out['b']} {g['b']}, draws {g['draws']} ({verdict}"
-                + (f" on {s['decided_by']}" if s["decided_by"] else "") + f"); tiebreak {s['a']['score']:+.1f} vs "
-                f"{s['b']['score']:+.1f} over {s['episodes']}/{out['episodes_requested']} games")
+        one = [e for e in out["episodes"] if not e["void"]]
+        if len(one) == 1 and out["episodes_requested"] == 1:           # one game: say it in stocks
+            e = one[0]
+            text = (f"{verdict}: stocks left you {e['a']['stocks_left']}, {out['b']} {e['b']['stocks_left']} "
+                    f"(you took {e['a']['kos']}, lost {e['a']['deaths']}); damage {e['a']['percent']:.0f}% vs "
+                    f"{e['b']['percent']:.0f}%; {e['steps'] // 30} s of game time, ended on {e['end_reason']}")
+        else:
+            text = (f"games: your bot {g['a']}, {out['b']} {g['b']}, draws {g['draws']} ({verdict}"
+                    + (f" on {s['decided_by']}" if s["decided_by"] else "") + f"); tiebreak {s['a']['score']:+.1f} vs "
+                    f"{s['b']['score']:+.1f} over {s['episodes']}/{out['episodes_requested']} games")
         if out["time_capped"]:
             text += f"; time-capped at {out['hosted']['max_match_seconds']:.0f} s: not rankable, dev feedback only"
         elif not out["complete"]:

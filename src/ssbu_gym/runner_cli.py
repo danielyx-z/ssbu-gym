@@ -1,7 +1,7 @@
 """``ssbu-arena serve`` (host the runner) and ``ssbu-arena submit`` (send a bot to one).
 
     ssbu-arena serve --spool DIR --host 127.0.0.1 --port 8080 [--allow-public] [--token-file F]
-                     [--opponent cpu:7 --episodes 2 --steps 9000 --max-match-seconds 300]
+                     [--opponent cpu:7 --episodes 2 --steps 5400 --max-match-seconds 300]
     ssbu-arena submit SUBMISSION [--server URL] [--opponent cpu:9:robot] [--no-wait] [--out DIR]
 
 ``arena.py`` calls :func:`add_parsers` and :func:`dispatch`; the heavy modules load only when used.
@@ -31,8 +31,8 @@ def add_parsers(sub) -> None:
                    help="network of a reverse proxy whose X-Forwarded-For is believed (repeatable; env "
                         "SSBU_RUNNER_TRUSTED_PROXIES, comma separated); without it per-address limits see the proxy")
     s.add_argument("--opponent", default=d.opponent, help="cpu:<1-9>[:character]")
-    s.add_argument("--episodes", type=int, default=d.episodes, help="games per match (3 stocks, 5 minutes each)")
-    s.add_argument("--steps", type=int, default=d.steps, help="decisions on a game's clock (9000 = 5 minutes)")
+    s.add_argument("--episodes", type=int, default=d.episodes, help="games per match (3 stocks, 3 minutes each)")
+    s.add_argument("--steps", type=int, default=d.steps, help="decisions on a game's clock (5400 = 3 minutes)")
     s.add_argument("--max-match-seconds", type=float, default=d.max_match_seconds)
     s.add_argument("--startup-timeout", type=float, default=d.startup_timeout, help="seconds the game gets to start")
     s.add_argument("--job-timeout", type=float, default=d.job_timeout, help="hard cap per job, from game start")
@@ -52,6 +52,7 @@ def add_parsers(sub) -> None:
                    help=f"the runner (default {DEFAULT_SERVER}, or SSBU_RUNNER_URL)")
     u.add_argument("--opponent", help="the CPU to play against: cpu:<level 1-9>[:<character>], e.g. cpu:5:mario "
                                       "(default: the server's)")
+    u.add_argument("--seconds", type=int, help="a shorter game: 5 to 180 seconds of game time (default: the full 3-minute game)")
     u.add_argument("--wait", dest="wait", action="store_true", default=True, help=argparse.SUPPRESS)
     u.add_argument("--no-wait", dest="wait", action="store_false",
                    help="just upload and print the job id (default: wait, then download result.json and video.mp4)")
@@ -67,7 +68,7 @@ def submit(args) -> int:
     from ssbu_gym import runner_client
     # a host that locks its runner with --token-file gives its users the token out of band: SSBU_RUNNER_TOKEN
     return runner_client.submit(args.submission, args.server, os.environ.get("SSBU_RUNNER_TOKEN"), wait_for=args.wait,
-                                out=args.out, timeout=args.timeout, opponent=args.opponent)
+                                out=args.out, timeout=args.timeout, opponent=args.opponent, seconds=args.seconds)
 
 
 def serve(args) -> int:

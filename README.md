@@ -9,7 +9,7 @@ the game's CPU or against someone else's policy. Linux only; MIT licence; no gam
 | | needs the game | what you get |
 |---|---|---|
 | **Make and check a bot** | no | `ssbu-arena init / check / pack`: a bot folder, plain-words checks, the zip to send in |
-| **Test it on a hosted runner** | no | `ssbu-arena submit mybot`: one real game against the CPU, a result and a 60 s video. A **test service**: not rankable, no account, no token |
+| **Test it on a hosted runner** | no | `ssbu-arena submit mybot`: one real game against the CPU, a result and a video. A **test service**: not rankable, no account, no token |
 | **Run your own copy** (the real way to compete) | yes | train, evaluate and compare bots locally with `ssbu-arena run`, against the CPU or another bot |
 
 ### Make a bot (five minutes, no game)
@@ -60,7 +60,7 @@ a submission. Whose bot it is: `"author"` (any plain text) and an optional `"lin
 | | |
 |---|---|
 | Character, stage | **Donkey Kong mirror** (current plan, announced by the organiser), **Final Destination only**, items and hazards off |
-| Game | **3 stocks, 5 minutes**, whichever comes first (9000 decisions; a decision is 2 game frames; the game waits for your bot) |
+| Game | **3 stocks, 3 minutes**, whichever comes first (5400 decisions; a decision is 2 game frames; the game waits for your bot) |
 | Who wins a game | more stocks left; equal stocks at the clock: lower damage %; still equal: a draw |
 | Match | several games; a win is 1 point, a draw ½; equal points: the higher tiebreak `damage dealt − taken + 500 × (their deaths − yours)` |
 | Opponent | the level-7 CPU, or another submission (sides alternate and every seed is played on both) |
@@ -70,7 +70,7 @@ a submission. Whose bot it is: `"author"` (any plain text) and an optional `"lin
 | Not exact | two bots playing each other repeat decision for decision in most launches; the **CPU is not reproducible**, so CPU results are samples |
 
 The rules live in `ssbu_gym/rules.py`. The game's own stock/time rule is left wide (255 / 999, so the HUD shows 255) on purpose: with the
-real rule the game ends the fight itself and the reset between games is refused. The arena enforces 3 stocks / 5 minutes.
+real rule the game ends the fight itself and the reset between games is refused. The arena enforces 3 stocks / 3 minutes.
 Details: [`docs/SUBMISSION.md`](docs/SUBMISSION.md).
 
 ## Documents

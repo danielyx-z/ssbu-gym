@@ -88,9 +88,9 @@ def play(d):
 
 class RulesTest(unittest.TestCase):
     def test_the_numbers(self):
-        self.assertEqual((rules.STOCKS, rules.MATCH_MINUTES, rules.DECISIONS_PER_SECOND), (3, 5, 30))
-        self.assertEqual(rules.GAME_STEPS, 5 * 60 * 30)
-        self.assertEqual(rules.GAME_FRAMES, 18000)
+        self.assertEqual((rules.STOCKS, rules.MATCH_MINUTES, rules.DECISIONS_PER_SECOND), (3, 3, 30))
+        self.assertEqual(rules.GAME_STEPS, 3 * 60 * 30)
+        self.assertEqual(rules.GAME_FRAMES, 10800)
         self.assertEqual(rules.steps_for(rules.MATCH_MINUTES), rules.GAME_STEPS)
         self.assertEqual(arena.EPISODE_STEPS, rules.GAME_STEPS)
 
@@ -104,7 +104,7 @@ class RulesTest(unittest.TestCase):
 
     def test_manifest_pins_the_rules(self):
         s = manifest.SETTINGS
-        self.assertEqual((s["stocks"], s["minutes"], s["episode_decisions"]), (3, 5, 9000))
+        self.assertEqual((s["stocks"], s["minutes"], s["episode_decisions"]), (3, 3, 5400))
         self.assertEqual((s["solo_match"], s["duel_match"]), (launch.SOLO_MATCH, launch.DUEL_MATCH))
         self.assertEqual(s["score"], rules.SCORE_FORMULA)
 

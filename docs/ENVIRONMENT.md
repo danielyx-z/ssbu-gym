@@ -40,7 +40,7 @@ from ssbu_gym import duel, launch, match, submission
 
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus, fight is on
     policy = submission.load_policy("examples/dk_bc")
-    d = game.make_duel((policy, duel.CPU(7)))       # one game: 3 stocks, 5 minutes
+    d = game.make_duel((policy, duel.CPU(7)))       # one game: 3 stocks, 3 minutes
     d.reset(seed=0)
     while True:
         r = d.step()
@@ -56,7 +56,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus,
   `ssbu-recomp` checkout beside this repository). Logs go to `~/.cache/ssbu_gym/`.
   A launch takes about 30 to 40 seconds. Set `SSBU_SAVE_BACKUP=<a known-good system_data.bin>` and every launch first copies it over the game's save (target: `SSBU_SAVE_TARGET`, default the userdata `save/save_data/system_data.bin`; a game started with its own `userdata=` folder is only restored when `SSBU_SAVE_TARGET` is set): each game session rewrites that file, and a drifted copy parks the menu walk on the rule-set picker. `SSBU_MENU_TIMEOUT=60` shortens the time one menu walk gets before the game is restarted (default 120 s; a failed walk costs the whole timeout). Use `speed=4`: lockstep needs a speed other than 1, and the menu walk's timing is only tuned for 4.
 * `SOLO_MATCH` is Donkey Kong (you) against a level-7 CPU Donkey Kong on Final
-  Destination, items and hazards off. The tournament rule is 3 stocks and 5 minutes, enforced by the arena; the
+  Destination, items and hazards off. The tournament rule is 3 stocks and 3 minutes, enforced by the arena; the
   match string carries the game's wide internal rule (`rules.MATCH_RULES`, 255 stocks / 999 minutes) so the game
   never ends the fight itself and the in-fight reset between games keeps working (the HUD therefore shows 255).
   Change the level
@@ -69,7 +69,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus,
   against the match: a game started against the CPU takes `(policy, CPU(n))`.
 * `match.play_match(a, b, make, episodes=N)` runs a series of games and decides the match (game points, then the tiebreak score).
   `make` is called once per episode with the pair of players:
-  `lambda players: game.make_duel(players, max_steps=9000)`.
+  `lambda players: game.make_duel(players, max_steps=5400)`.
 
 What a `Duel` does each decision: build your ego-relative state, call
 `policy.act`, write the action to your pad, advance the game exactly 2 frames,
@@ -100,7 +100,7 @@ reset is repeated, up to 3 times, until both fighters are at the spawn.
 
 ```python
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:
-    env = game.make_env(max_steps=9000)
+    env = game.make_env(max_steps=5400)
     obs, info = env.reset(seed=0)
     obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
     env.close()

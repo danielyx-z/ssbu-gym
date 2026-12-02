@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from ssbu_gym import launch, record, runner
+from ssbu_gym import rules, launch, record, runner
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCKER = os.path.join(ROOT, "docker")
@@ -110,13 +110,14 @@ class MenuWalkTest(unittest.TestCase):
 
 
 class VideoCeilingTest(unittest.TestCase):
-    def test_a_minute_at_the_ceiling_fits_under_the_size_limit(self):
+    def test_a_full_game_at_the_ceiling_fits_under_the_size_limit(self):
         for args in (record.X264, record.NVENC):
-            rate = args[args.index("-maxrate") + 1]
-            self.assertTrue(rate.endswith("M"))
-            buffered = int(args[args.index("-bufsize") + 1][:-1])
-            worst = (int(rate[:-1]) * (record.MAX_SECONDS + record.SAFETY_SECONDS) + buffered) * 1e6 / 8
+            kbit = lambda v: int(v[:-1])                         # "1200k" -> 1200
+            rate, buffered = kbit(args[args.index("-maxrate") + 1]), kbit(args[args.index("-bufsize") + 1])
+            self.assertEqual(args[args.index("-maxrate") + 1][-1], "k")
+            worst = (rate * (record.MAX_SECONDS + record.SAFETY_SECONDS) + buffered) * 1000 / 8
             self.assertLess(worst, record.MAX_BYTES)
+        self.assertGreaterEqual(record.MAX_SECONDS, rules.GAME_STEPS // 30)     # the video can hold a whole game
 
 
 class KilledRunnerTest(unittest.TestCase):

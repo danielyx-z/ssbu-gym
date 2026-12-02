@@ -151,13 +151,14 @@ def _json(status: int, headers, body: bytes, ok=(200, 202)) -> dict:
         raise ClientError("the server sent something that is not JSON: is this a runner?") from None
 
 
-def upload(base: str, zip_path: str, token: str | None, opponent: str | None = None) -> dict:
+def upload(base: str, zip_path: str, token: str | None, opponent: str | None = None, seconds: int | None = None) -> dict:
     sha = hashlib.sha256(open(zip_path, "rb").read()).hexdigest()
     with open(zip_path, "rb") as f:
         status, headers, body = request(
             base, "POST", "/submit", token, body=f, timeout=120.0,
             headers={"Content-Type": "application/zip", "Content-Length": str(os.path.getsize(zip_path)),
-                     "X-Content-SHA256": sha, **({"X-Opponent": opponent} if opponent else {})})
+                     "X-Content-SHA256": sha, **({"X-Opponent": opponent} if opponent else {}),
+                     **({"X-Seconds": str(int(seconds))} if seconds else {})})
     return _json(status, headers, body)
 
 
@@ -195,7 +196,10 @@ def download(base: str, job: str, token: str | None, name: str, out_dir: str) ->
 def summarize(result: dict, video: str | None, say: Callable[[str], None] = print) -> None:
     """Print a result (``ssbu-arena-result-v2``; a v1 file of the old development rules prints its scores only)."""
     won = {"a": "you win", "b": "you lose", "draw": "draw"}
+    single = len(result["episodes"]) == 1
     for e in result["episodes"]:
+        if single and not e["void"]:                       # one game: the stock line below says it all
+            continue
         if e["void"]:
             say(f"game {e['index'] + 1}: VOID (game failure, not scored)")
             continue
@@ -212,7 +216,14 @@ def summarize(result: dict, video: str | None, say: Callable[[str], None] = prin
             + (f"  POLICY FAULT: {e['error']}" if e["fault"] else ""))
     s = result["summary"]
     games = s.get("games")
-    if games:
+    if len(result["episodes"]) == 1 and not result["episodes"][0]["void"]:   # one game: the stock result is the result
+        e = result["episodes"][0]
+        a, b = e["a"], e["b"]
+        who = {"a": "you win", "b": f"{result['b']} wins", "draw": "draw"}.get(e.get("result"), "")
+        say(f"\nstocks left: you {a.get('stocks_left', '?')}, {result['b']} {b.get('stocks_left', '?')}  -> {who}"
+            f"  (you took {a['kos']} stocks and lost {a['deaths']}; damage {a.get('percent', 0):.0f}% vs {b.get('percent', 0):.0f}%;"
+            f" {e['steps'] // 30} s of game time, ended on {e['end_reason']})")
+    elif games:
         verdict = {"a": "you win", "b": f"{result['b']} wins", None: "draw"}[s.get("winner")]
         say(f"\ngames: you {games['a']}, {result['b']} {games['b']}, draws {games['draws']}  -> {verdict}"
             + (f" (on {s['decided_by']})" if s.get("decided_by") else "")
@@ -234,7 +245,7 @@ def summarize(result: dict, video: str | None, say: Callable[[str], None] = prin
 
 
 def submit(target: str, server: str, token: str | None, *, wait_for: bool = False, out: str | None = None,
-           timeout: float = 1800.0, opponent: str | None = None,
+           timeout: float = 1800.0, opponent: str | None = None, seconds: int | None = None,
            say: Callable[[str], None] = print) -> int:
     """The whole ``ssbu-arena submit`` command; returns the process exit code."""
     tmp = None
@@ -252,7 +263,7 @@ def submit(target: str, server: str, token: str | None, *, wait_for: bool = Fals
             raise ClientError(f"{target}: no such folder or zip")
         _IDENTITY.clear()
         _IDENTITY.update(_identity_of(zip_path))
-        info = upload(server, zip_path, token, opponent)
+        info = upload(server, zip_path, token, opponent, seconds)
         job = info["job"]
         say(f"job {job}: {info['status']}" + (" (this exact zip was already submitted)" if info["duplicate"] else ""))
         if not wait_for:
