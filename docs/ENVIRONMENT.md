@@ -36,7 +36,7 @@ How the pieces fit and how to play a policy on a live game. There is no simulato
    `apply` needs a clean checkout at or after the `BASE` commit, refuses a dirty tree, and leaves the checkout as it was if
    the patches do not apply. `build` stops while a game is running (the old binary cannot be replaced) and keeps a backup of
    the previous binary in `~/.cache/ssbu_gym/host_backups/`.
-3. **Put a known-good save in place:** `export SSBU_SAVE_BACKUP=/path/to/system_data.bin`. See "The game save" below.
+3. **Save:** nothing to do, the launcher installs the shipped one. See "The game save" below.
 4. **`ssbu-arena selfcheck`** plays one scripted game on the already-built game (700 decisions, 11 checks, a couple of
    minutes, no rebuild) and verifies the memory reads. It needs an editable install from a checkout and refuses if a game
    is already running.
@@ -124,7 +124,7 @@ Variables you set:
 | Variable | |
 |---|---|
 | `SSBU_RECOMP_DIR` | the ssbu-recomp checkout built from your dump |
-| `SSBU_SAVE_BACKUP` | known-good `system_data.bin` restored before every launch |
+| `SSBU_SAVE_BACKUP` | `system_data.bin` restored before every launch (default: the shipped one; empty: leave the save alone) |
 | `SSBU_SAVE_TARGET` | the save file to restore; default `~/.local/share/ssbu-recomp/userdata/save/save_data/system_data.bin` |
 | `SSBU_MENU_TIMEOUT` | seconds one menu walk gets before the game is restarted (default 120) |
 | `SSBU_MENU_SPEED` | menu-walk speed; set it for a slow container (default: the game speed) |
@@ -148,24 +148,21 @@ The full list is in the runtime's `docs/RL_RUNTIME.md`.
 
 ## 6. The game save
 
-The menu walk needs a known-good `system_data.bin` with the saved rulesets, the saved CPU panel and the characters it has
-unlocked. Every game session rewrites that file, and a drifted copy parks the menu walk on the rule-set picker.
+`system_data.bin` is the game's main save. The menu walk depends on what it holds (rulesets, the CPU panel, unlocked
+fighters), and every game session rewrites it. So `runtime/save/system_data.bin` is shipped with the repository and
+copied into the game before each launch, over `SSBU_SAVE_TARGET`
+(default `~/.local/share/ssbu-recomp/userdata/save/save_data/system_data.bin`). If you already had a different save
+there, it is kept once as `system_data.bin.before-ssbu-gym`; copy it back to restore your own.
 
-`SSBU_SAVE_BACKUP` names the known-good file; before each launch it is copied over `SSBU_SAVE_TARGET`, which defaults to
-`~/.local/share/ssbu-recomp/userdata/save/save_data/system_data.bin` (or
-`<userdata>/save/save_data/system_data.bin` for a game started with its own `userdata=`). A game started with its own
-`userdata=` folder is left alone unless `SSBU_SAVE_TARGET` is set: the backup is the default folder's save, and copying it
-over another one would destroy it.
-
-The other files of the save folder are not needed; the game makes its own. In Docker the known-good file is mounted as
-`/seed/system_data.bin` ([`docs/DOCKER.md`](DOCKER.md)). How to prepare that save in-game is not documented in this
-repository: the organiser must supply the known-good `system_data.bin`.
+`SSBU_SAVE_BACKUP` names another file to use instead; set it to empty to leave the save alone. A game started with its
+own `userdata=` folder is left alone unless `SSBU_SAVE_TARGET` is set. In Docker the file is mounted as
+`/seed/system_data.bin` ([`docs/DOCKER.md`](DOCKER.md)).
 
 ## 7. Troubleshooting
 
 | Symptom | What to do |
 |---|---|
-| A launch fails, or the menu walk stops on the rule-set picker | Restore a known-good save with `SSBU_SAVE_BACKUP`; try again. A first launch on a freshly built game can fail while caches are cold. The launcher retries up to 4 times; `SSBU_MENU_TIMEOUT=60` makes a failed walk cheaper. |
+| A launch fails, or the menu walk stops on the rule-set picker | Check `SSBU_SAVE_BACKUP` is unset (the shipped save is then used); try again. A first launch on a freshly built game can fail while caches are cold. The launcher retries up to 4 times; `SSBU_MENU_TIMEOUT=60` makes a failed walk cheaper. |
 | `ssbu-recomp not found` | Set `SSBU_RECOMP_DIR` to the checkout built from your dump. |
 | `runtime status` says the sources or binary lack the patches | `ssbu-arena runtime apply`, then `ssbu-arena runtime build`. |
 | `runtime status` says the binary is older than the sources | `ssbu-arena runtime build`. |
@@ -191,7 +188,6 @@ repository: the organiser must supply the known-good `system_data.bin`.
   [`docs/STATES.md`](STATES.md)).
 * Projectile and hitbox data are read live. A held prop can have no hitbox, and velocity is derived from consecutive
   decisions, so trust `age >= 2` values.
-* How to create the known-good save in-game is not documented; the organiser must supply it.
 * The `uinput` backend is experimental: two human players never get a "READY TO FIGHT" banner. The default `pads` backend
   is the supported one.
 

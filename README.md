@@ -2,7 +2,7 @@
 
 A Gymnasium environment and a small competition kit for Super Smash Bros. Ultimate running on the
 [ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp) runtime. You write a **policy**; it plays your fighter against
-the game's CPU or against someone else's policy. Linux only; MIT licence; no game files are in this repository.
+the game's CPU or against someone else's policy. Linux only; MIT licence; no game files are in this repository (only the save file the launcher uses).
 
 ## Three ways to use it
 
@@ -37,8 +37,8 @@ fighter. More: [`docs/QUICKSTART.md`](docs/QUICKSTART.md), [`docs/HOSTED.md`](do
    ssbu-arena runtime apply
    ssbu-arena runtime build
    ```
-3. **Put a known-good save in place.** `export SSBU_SAVE_BACKUP=/path/to/system_data.bin`; every launch restores it.
-   The organiser must supply this file; how to make one in-game is not documented here.
+3. **The save is included** (`runtime/save/system_data.bin`: all fighters and the menu settings the launcher expects).
+   Every launch copies it into the game; your own save is kept once as `system_data.bin.before-ssbu-gym`.
 4. **`ssbu-arena doctor`** — must print `ready`.
 5. **`ssbu-arena selfcheck`** — one scripted game on the built game, 11 memory checks, a couple of minutes. Needs an
    editable install from a checkout.
@@ -90,7 +90,7 @@ purpose: with the real rule the game ends the fight itself and the reset between
 |---|---|
 | `doctor` says `ssbu-recomp checkout` FAIL | Set `SSBU_RECOMP_DIR` to the checkout built from your dump. |
 | `doctor` says the runtime patches are missing | `ssbu-arena runtime apply`, then `ssbu-arena runtime build`. |
-| A launch fails, or the menu walk stops on the rule-set picker | Restore a known-good save with `SSBU_SAVE_BACKUP`; try again. A first launch on a freshly built game can fail while caches are cold; the launcher retries up to 4 times. |
+| A launch fails, or the menu walk stops on the rule-set picker | Check `SSBU_SAVE_BACKUP` is unset (the shipped save is then used); try again. A first launch on a freshly built game can fail while caches are cold; the launcher retries up to 4 times. |
 | `selfcheck` says a game is already running | Stop it. One game per machine; `run` and the launcher stop any host game they find. |
 | `check` says a package is not available | Only numpy and `ssbu_gym` are in the sandbox. Export weights to `.npz` and keep every other file in your folder. |
 | `run` refuses because the sandbox is unavailable | Use Linux 6.7+ with Landlock, or `--no-sandbox` for your own code only. |

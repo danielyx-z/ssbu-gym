@@ -148,6 +148,10 @@ def fight_is_on(reader: RawSnapshotReader, fighters: int = 2) -> bool:
 SELECT_MARKER = "debug match: select screen: panel 7 forced"
 
 
+#: the save the menu walk expects (rulesets, CPU panel, unlocked fighters), shipped with the repository
+BUNDLED_SAVE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                            "runtime", "save", "system_data.bin")
+
 READY_GO_MARKER = "debug match: fight 0 on"
 #: the ready-go line also says what player 2 is: ``type`` 0 human / 1 CPU, and the CPU's power
 _READY_GO_P2 = re.compile(r"debug match: fight 0 on .*?p2 kind -?\d+ \([^)]*\) type (\d+) cpu power (\d+)")
@@ -368,17 +372,23 @@ class Game:
         return os.environ.get("SSBU_SAVE_TARGET") or os.path.join(base, "save", "save_data", "system_data.bin")
 
     def _restore_save(self) -> None:
-        """Before each launch put back a known-good ``system_data.bin`` (``SSBU_SAVE_BACKUP``): every game
-        session rewrites it, and a drifted copy makes the menu walk stop on the rule-set picker.  A game started on
-        its own save folder (``userdata=``) is left alone unless ``SSBU_SAVE_TARGET`` names the file: the backup is
-        the default folder's save, and copying it over another one (an unlocked save) would destroy it."""
-        backup = os.environ.get("SSBU_SAVE_BACKUP")
+        """Before each launch put back a known-good ``system_data.bin``: every game session rewrites it, and a drifted
+        copy makes the menu walk stop on the rule-set picker.  The copy is ``SSBU_SAVE_BACKUP``, by default the one
+        shipped in ``runtime/save/`` (set it to empty to leave the save alone).  The first time a different save would
+        be overwritten it is kept as ``system_data.bin.before-ssbu-gym``.  A game started on its own save folder
+        (``userdata=``) is left alone unless ``SSBU_SAVE_TARGET`` names the file."""
+        backup = os.environ.get("SSBU_SAVE_BACKUP", BUNDLED_SAVE if os.path.isfile(BUNDLED_SAVE) else "")
         if not backup or (self.userdata and not os.environ.get("SSBU_SAVE_TARGET")):
             return
+        import filecmp
         import shutil
+        target = self.save_target()
+        keep = target + ".before-ssbu-gym"
         try:
-            os.makedirs(os.path.dirname(self.save_target()), exist_ok=True)
-            shutil.copyfile(backup, self.save_target())
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if os.path.isfile(target) and not os.path.exists(keep) and not filecmp.cmp(backup, target, shallow=False):
+                shutil.copyfile(target, keep)
+            shutil.copyfile(backup, target)
         except OSError as exc:
             self.log(f"could not restore the save from {backup}: {exc}")
 
