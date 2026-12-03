@@ -1,6 +1,6 @@
 """Play a series of games (episodes) between two competitors and rank them.
 
-The rules (3 stocks, 3 minutes, who wins a game and a match) are in :mod:`ssbu_gym.rules`.
+The rules (3 stocks, 5 minutes, who wins a game and a match) are in :mod:`ssbu_gym.rules`.
 
 ``play_match(a, b, make_duel, episodes=...)``: ``a`` and ``b`` are policies or
 :class:`~ssbu_gym.duel.CPU`.  Episode ``i`` uses seed ``seed + i // 2`` and

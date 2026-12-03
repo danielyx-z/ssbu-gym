@@ -4,7 +4,7 @@
 
 Needs the game built (see docs/TRAINING.md).  ``info["state"]`` is the same dict a
 submission's ``act(state)`` gets in the tournament, so a policy can be written against
-it directly; here the action is just sampled.  A full game is 5400 decisions; this
+it directly; here the action is just sampled.  A full game is 9000 decisions; this
 example uses 600 so an episode finishes quickly.
 """
 from ssbu_gym import launch

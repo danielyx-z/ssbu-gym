@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from ssbu_gym import launch, runtime, state_schema
 from ssbu_gym.helpers import Action, toward
 
-#: decisions in the scripted game (about 2-3 minutes at speed 4)
+#: decisions in the scripted game (about 2-3 minutes of wall time at speed 4)
 MAX_STEPS = 700
 #: the game image the runtime patches need (see launch/doctor)
 ELF = os.path.join("build-linux", "binaries", "13.0.4", "main.elf")

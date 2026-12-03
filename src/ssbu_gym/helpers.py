@@ -22,7 +22,7 @@ Things the helpers get right so you do not have to learn them the hard way:
 * ``PLUS`` is ignored by the game (it would pause it).
 * ``stock`` in the state is not a count; use ``state["self"]["stocks_left"]`` and
   ``state["opponent"]["stocks_left"]`` (3 at the start of a game; a game ends when one reaches 0), and
-  ``state["time_left"]`` (decisions left on the 3-minute clock).
+  ``state["time_left"]`` (decisions left on the 5-minute clock).
 """
 from __future__ import annotations
 

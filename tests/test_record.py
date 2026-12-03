@@ -81,7 +81,7 @@ class RecorderTest(unittest.TestCase):
         pair = lambda k: a[a.index(k) + 1]                          # noqa: E731
         self.assertEqual((pair("-f"), pair("-video_size"), pair("-i")), ("x11grab", "1280x720", ":9+10,20"))
         self.assertEqual((pair("-pix_fmt"), pair("-movflags"), pair("-t"), pair("-c:v")),
-                         ("yuv420p", "+faststart", "185", "libx264"))
+                         ("yuv420p", "+faststart", "305", "libx264"))
         self.assertEqual((pair("-preset"), pair("-crf")), ("veryfast", "30"))
         self.assertEqual(pair("-fs"), str(record.MAX_BYTES))
         self.assertTrue(a[-1].endswith("video.mp4.part"))           # renamed only when whole
@@ -154,8 +154,8 @@ class RecorderTest(unittest.TestCase):
         self.assertFalse(res.truncated)
         self.assertLess(res.seconds, 5)
 
-    def test_the_default_limit_is_a_whole_game_and_50_mb(self):
-        self.assertEqual((record.MAX_SECONDS, record.MAX_BYTES), (180, 50 << 20))
+    def test_the_default_limit_is_a_whole_game_and_90_mb(self):
+        self.assertEqual((record.MAX_SECONDS, record.MAX_BYTES), (300, 90 << 20))
 
     def test_the_size_cap_is_passed_to_ffmpeg_and_an_oversized_file_is_dropped(self):
         with mock.patch.dict(os.environ, {"FAKE_MODE": "big"}):

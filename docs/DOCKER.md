@@ -108,8 +108,8 @@ The game presents into Xvfb in software, so the frame rate depends on the window
 | 960x540 | ~61 | ~31 |
 | **640x360** (default) | 90-115 | 45-55 |
 
-(A game on the host's real display ran at about 175 fps.) At the default, a 5400-decision game takes about 2 minutes, so
-the compose file raises the match cap to 600 s and the job cap to 900 s. The video has the window's size.
+(A game on the host's real display ran at about 175 fps.) At the default, a 9000-decision game takes about 3 minutes, so
+the compose file raises the match cap to 900 s and the job cap to 1200 s. The video has the window's size.
 
 `SSBU_MENU_SPEED` and `SSBU_MENU_EXTRA_A` belong to the menu walk: its stick holds must match the real menu frame rate
 (about 150 fps here: 2.5), and its "character select is up" log line appears here while the rules screen is still loading

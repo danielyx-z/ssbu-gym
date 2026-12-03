@@ -23,7 +23,7 @@ to what it has (ultimately the address).
 ```bash
 ssbu-arena submit mybot                          # a folder is checked and packed; a zip is sent as is
 ssbu-arena submit mybot --opponent cpu:9:robot
-ssbu-arena submit mybot --seconds 30            # a shorter game: 5 to 180 seconds of game time
+ssbu-arena submit mybot --seconds 30            # a shorter game: 5 to 300 seconds of game time
 ssbu-arena submit mybot --hd                    # a 1280x720 video (about 20 MB a minute, slower); default 960x540
 ```
 
@@ -50,16 +50,16 @@ a 400 before the upload is read. Your own fighter is `character` in your `submis
 server's default (`ssbu-arena serve --opponent`, `cpu:7`) is used. The CPU opponent is not reproducible between games (it
 keeps AI state across rematches), so a hosted result is a sample, not a ranking.
 
-**Load.** The default is one game of 3 stocks / 3 minutes (a game that ends on stocks takes 1 to 3 minutes of wall clock, a
-full 3 minutes about 2 to 3, plus start-up), one match at a time, 20 queued. That is fine for an occasional burst; a long
+**Load.** The default is one game of 3 stocks / 5 minutes (a game that ends on stocks takes 1 to 4 minutes of wall clock, a
+full 5 minutes about 2, plus start-up), one match at a time, 20 queued. That is fine for an occasional burst; a long
 queue just waits. Raise `--max-queue` and `--keep` only if you have the disk (5 GB spool by default).
 
 ## Host
 
 ```bash
 ssbu-arena serve --spool /var/lib/ssbu-runner --host 127.0.0.1 --port 8080 \
-    [--allow-public] [--token-file tokens.txt] [--opponent cpu:7 --episodes 1 --steps 5400] \
-    [--max-match-seconds 300 --max-video-seconds 180 --max-spool-gb 5 --keep 48]
+    [--allow-public] [--token-file tokens.txt] [--opponent cpu:7 --episodes 1 --steps 9000] \
+    [--max-match-seconds 600 --max-video-seconds 300 --max-spool-gb 5 --keep 48]
 ```
 
 Flags also read `SSBU_RUNNER_SPOOL`, `_LOCK`, `_HOST`, `_PORT`, `_TOKEN_FILE`. Logs go to stderr. `DISPLAY` (default
@@ -81,14 +81,14 @@ address without `--allow-public`. A token file is an optional lock (one token pe
 
 Upload 50 MB, declared unpacked size 200 MB, 5000 entries; 1 queued+running job per author (or per token if the host set a
 token file) and per computer, and 5 per network address, 20 in the queue, 20 submissions per author per hour, 10 failed
-tokens per minute per address, 64 open connections. Match: wall-clock cap 300 s (game start-up excluded: 150 s of its own;
-whole job hard cap 10 min; the Docker compose file uses 600 s and 15 min, because the game is slower in the container).
-Video: the whole game, up to 180 s (H.264, constant quality 30 under 1.8 Mbit/s, at most about 13 MB a minute; at most 50 MB). Retention: finished jobs deleted after 48 h and, when the spool is over `--max-spool-gb`, oldest
+tokens per minute per address, 64 open connections. Match: wall-clock cap 600 s (game start-up excluded: 150 s of its own;
+whole job hard cap 15 min; the Docker compose file uses 900 s and 20 min, because the game is slower in the container).
+Video: the whole game, up to 300 s (H.264, constant quality 30 under 1.8 Mbit/s, at most about 13 MB a minute; at most 90 MB, or 140 MB for `--hd`). Retention: finished jobs deleted after 48 h and, when the spool is over `--max-spool-gb`, oldest
 finished jobs first (never queued or running ones).
 
 ### The match cap
 
-Games (default 1 x 5400 decisions vs `cpu:7`, each ending at 3 stocks or the 3-minute clock) are played until the match cap
+Games (default 1 x 9000 decisions vs `cpu:7`, each ending at 3 stocks or the 5-minute clock) are played until the match cap
 is reached. No episode starts if the longest finished one says it cannot finish; the running one is stopped at the
 deadline. Those episodes are `time_capped`: not a policy fault, not void, the bot is not blamed. The result then has
 `complete: false, time_capped: true` and says "not rankable, dev feedback only". `hosted` holds `job`, `sha256`,
@@ -126,8 +126,8 @@ unless you ask:
    * A fixed address: a free Cloudflare account and a domain on it, a named tunnel pointing at `http://runner:8080`, then
      put `TUNNEL_TOKEN=...` in `docker/.env` (git-ignored), then
      `docker compose -f docker/docker-compose.yml --profile tunnel up -d`.
-   * Cloudflare's terms limit big video through its CDN. The API calls and the clips (at most about 13 MB a minute) are small, so
-     this is fine for a tournament-sized group; read their current terms if you expect heavy use.
+   * Cloudflare's terms limit big video through its CDN. The API calls and the clips (at most about 90 MB, or 140 MB with
+     `--hd`) are small, so this is fine for a tournament-sized group; read their current terms if you expect heavy use.
 2. **Caddy on your PC with your own domain** (a free DuckDNS name works): forward ports 80 and 443 on your router to this
    PC, point the name at your home address,
    `SSBU_DOMAIN=bots.example.org docker compose -f docker/docker-compose.yml --profile caddy up -d`. Caddy gets the
@@ -144,7 +144,7 @@ and your files.
 ## Optional: a VPS in front instead
 
 Only if you do not want your PC reachable even through a tunnel, or want a stable name without a Cloudflare account.
-Videos are small (960x540, at most about 13 MB a minute; the encoder is capped at 1.8 Mbit/s).
+Videos are small (960x540, at most about 90 MB for a full game; the encoder is capped at 1.8 Mbit/s).
 
 ### VPS as the public front door
 

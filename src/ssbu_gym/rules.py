@@ -3,13 +3,13 @@
 Everything else (``duel``, ``match``, ``arena``, ``runner``, ``manifest``, the docs) takes its numbers and its
 decision from here.  ``docs/SUBMISSION.md`` section 6 is the prose version of this module.
 
-**A game** (one episode) is a 3-stock, 3-minute fight on Final Destination, items and hazards off.  The
+**A game** (one episode) is a 3-stock, 5-minute fight on Final Destination, items and hazards off.  The
 two contestants may pick any of :data:`CHARACTERS`, so a game can be a mirror or two different fighters.  A
-decision is 2 game frames (30 per second), so the 3-minute clock is ``GAME_STEPS`` = 5400 decisions.  The
+decision is 2 game frames (30 per second), so the 5-minute clock is ``GAME_STEPS`` = 9000 decisions.  The
 game ends at whichever comes first:
 
 * a fighter loses its 3rd stock (``END_STOCKS``);
-* the clock runs out: 5400 decisions after the reset (``END_TIME``);
+* the clock runs out: 9000 decisions after the reset (``END_TIME``);
 * the game ends the fight by itself (``END_GAME``; its own timer or stock count got there first).  With the wide
   rule below this should not happen: ``match.play_match`` treats it as a game failure (restart and replay, void
   if it keeps happening), never as a result.  A ``Duel`` used directly reports it as it stands.
@@ -32,14 +32,14 @@ from __future__ import annotations
 #: Stocks each fighter starts a game with.
 STOCKS = 3
 #: The game clock, in minutes of game time.
-MATCH_MINUTES = 3
+MATCH_MINUTES = 5
 #: Game frames per second and per decision.
 GAME_FPS = 60
 FRAME_SKIP = 2
 DECISIONS_PER_SECOND = GAME_FPS // FRAME_SKIP                      # 30
-#: Decisions in a full game: the 3-minute clock (5400).
+#: Decisions in a full game: the 5-minute clock (9000).
 GAME_STEPS = MATCH_MINUTES * 60 * DECISIONS_PER_SECOND
-#: Game frames in a full game (10800).
+#: Game frames in a full game (18000).
 GAME_FRAMES = GAME_STEPS * FRAME_SKIP
 
 #: Internal names of the fighters a contestant may name in ``submission.json`` ("character"); the two players may
@@ -63,18 +63,19 @@ WIN_POINTS, DRAW_POINTS, LOSS_POINTS = 1.0, 0.5, 0.0
 
 #: How a game ended (``Episode.end_reason``).
 END_STOCKS = "stocks"           # a fighter lost its last stock
-END_TIME = "time"               # the 3-minute clock ran out
+END_TIME = "time"               # the 5-minute clock ran out
 END_GAME = "game_end"           # the game ended the fight itself (a match replays it)
 
 #: How a game was decided (``Episode.decided_by``).
 BY_STOCKS, BY_DAMAGE, BY_DRAW, BY_FAULT = "stocks", "damage", "draw", "fault"
 
 #: The game's own match rule, deliberately wide.  It is NOT the tournament rule: the arena ends the game in
-#: Python at 3 stocks or 5400 decisions (:data:`STOCKS`, :data:`GAME_STEPS`).  With ``stock=3,time=5`` the game
-#: ends the fight itself (results screen) at the 3rd stock or the 3-minute timer, and the in-fight rematch the
+#: Python at 3 stocks or 9000 decisions (:data:`STOCKS`, :data:`GAME_STEPS`).  With ``stock=3,time=5`` the game
+#: ends the fight itself (results screen) at the 3rd stock or its own timer, and the in-fight rematch the
 #: lockstep reset uses is then refused ("no live fight"), so the next game cannot start.  Measured on the real
-#: game 2026-12-01: the game's timer fired at 8998 decisions and the following reset was refused.  The HUD
-#: therefore shows 255 stocks / 999 minutes; the arena's own score and ``time_left`` are the tournament's.
+#: game 2026-12-01 with a 5-minute game timer: it fired at 8998 decisions and the following reset was refused.
+#: (That is a historical measurement, not the arena's rule: the arena now ends a game at 9000 decisions.)  The
+#: HUD therefore shows 255 stocks / 999 minutes; the arena's own score and ``time_left`` are the tournament's.
 GAME_RULE_STOCK, GAME_RULE_MINUTES = 255, 999
 MATCH_RULES = f"stock={GAME_RULE_STOCK},time={GAME_RULE_MINUTES}"
 

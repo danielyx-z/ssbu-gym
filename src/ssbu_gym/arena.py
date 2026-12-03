@@ -10,8 +10,9 @@
     python -m ssbu_gym.arena manifest write|check FILE
     python -m ssbu_gym.arena run SUBMISSION [--opponent cpu:7 | OTHER_SUBMISSION]
                                  [--episodes 4] [--seed 0] [--out result.json]
+    python -m ssbu_gym.arena tournament ENTRIES_DIR --out OUT_DIR   group stage, then a knockout
 
-A game (episode) is 3 stocks, 3 minutes; see ``ssbu_gym.rules``.
+A game (episode) is 3 stocks, 5 minutes; see ``ssbu_gym.rules``.
 
 A competitor is a submission folder or zip, or ``cpu:<level>``.  Submissions run
 in the sandbox (``ssbu_gym.sandbox``) unless ``--no-sandbox``.  ``run`` starts the
@@ -29,7 +30,7 @@ import time
 from ssbu_gym import duel, launch, manifest, match, participant, rules, runner_cli, runtime, sandbox, submission
 from ssbu_gym import selfcheck
 
-#: decisions per game: the 3-minute clock (rules.GAME_STEPS = 5400); pinned in the manifest
+#: decisions per game: the 5-minute clock (rules.GAME_STEPS = 9000); pinned in the manifest
 EPISODE_STEPS = rules.GAME_STEPS
 #: games per ``ssbu-arena run`` by default (even, so both sides play every seed against another bot)
 DEFAULT_GAMES = 4
@@ -349,10 +350,14 @@ def main(argv=None) -> int:
     r.add_argument("--out")
     r.add_argument("--no-sandbox", action="store_true")
     r.add_argument("--window", help="game window size, e.g. 1600x900")
+    from ssbu_gym import tournament
+    tournament.add_parser(sub)
     runner_cli.add_parsers(sub)
     a = ap.parse_args(argv)
     if a.cmd in ("serve", "submit"):
         return runner_cli.dispatch(a)
+    if a.cmd == "tournament":
+        return tournament.cli(a)
     if a.cmd == "validate":
         rep = submission.validate(a.submission, a.decisions, sandbox=not a.no_sandbox)
         print("\n".join(rep.lines()))

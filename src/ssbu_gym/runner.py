@@ -5,11 +5,11 @@ zip is only unpacked for its manifest, and every run of the policy (the ``check`
 in the sandbox process (``ssbu_gym.sandbox``).  One job runs at a time, under the machine's game lock.
 
 Job life: ``queued -> validating -> (rejected | queued (waiting for the game) -> running -> done | failed)``.
-A match is ``episodes`` games of the tournament rules (3 stocks, 3 minutes; ``ssbu_gym.rules``).  It is capped
+A match is ``episodes`` games of the tournament rules (3 stocks, 5 minutes; ``ssbu_gym.rules``).  It is capped
 at ``max_match_seconds`` of wall clock (game start-up is not part of it but has its own timeout, and the whole job
 has a hard cap).  A capped match is ``time_capped``: dev feedback, never rankable.
 
-Sizing: a full 3-minute game is 5400 decisions, about 2 to 3 minutes of wall clock plus start-up; the default is one
+Sizing: a full 5-minute game is 9000 decisions, about 2 minutes of wall clock plus start-up; the default is one
 game.  The job cap is start-up (150 s) + the match cap + 150 s for the reset retries and wrap-up.
 
 The game, the policy, the recorder and the validator are injected (``Backends``), so all of this is
@@ -70,12 +70,12 @@ class Config:
     max_upload_bytes: int = 50 << 20
     keep_hours: float = 48.0
     opponent: str = "cpu:7"
-    episodes: int = 1                       # games (3 stocks, 3 minutes each)
-    steps: int = arena.EPISODE_STEPS        # decisions on a game's clock (5400 = 3 minutes); the most a job may ask for
+    episodes: int = 1                       # games (3 stocks, 5 minutes each)
+    steps: int = arena.EPISODE_STEPS        # decisions on a game's clock (9000 = 5 minutes); the most a job may ask for
     seed: int = 0
-    max_match_seconds: float = 300.0        # two full-length games (104-143 s each measured)
-    startup_timeout: float = 150.0
-    job_timeout: float = 600.0              # from the game lock to the end: start-up + match + wrap-up
+    max_match_seconds: float = 600.0        # one full 5-minute game (about 100 s measured), with room for a replay
+    startup_timeout: float = 240.0
+    job_timeout: float = 900.0              # from the game lock to the end: start-up + match + wrap-up
     lock_path: str = GAME_LOCK
     lock_wait_seconds: float = 3600.0
     lock_poll: float = 2.0
@@ -599,7 +599,7 @@ class Service:
             ctx.track(game.stop)                            # so a start-up that hangs can be killed
             ctx.set_phase("starting")
             try:
-                game.start(attempts=2, menu_timeout=60.0)
+                game.start(attempts=2, menu_timeout=90.0)   # the first game after a rebuild is slow
             finally:
                 ctx.set_phase("playing")
 
@@ -613,18 +613,10 @@ class Service:
                 start_game()
             d = holder["game"].make_duel(players, max_steps=steps)
             if recorder is not None and not rec["on"] and not rec["tried"]:
-                reset = d.reset
-
-                def first_reset(*a, **k):                   # the video starts at the first decision, not at the menu or the reset
-                    out = reset(*a, **k)
-                    d.reset = reset
-                    if not rec["tried"]:
-                        rec["tried"] = True
-                        ctx.track(recorder.abort)
-                        rec["on"] = _recorder_call(recorder.start, False)
-                        rec["t0"] = self.clock()
-                    return out
-                d.reset = first_reset
+                # the video starts at the first decision, not at the menu or the reset
+                record.start_at_first_reset(d, recorder, rec, clock=self.clock,
+                                            start=lambda: _recorder_call(recorder.start, False),
+                                            on_start=lambda: ctx.track(recorder.abort))
             return d
 
         infra_errors: list = []
@@ -651,10 +643,9 @@ class Service:
             stop_game()
             policy.close()
         scored = [e for e in res.episodes if not e.void]
-        if video.ok and scored:                            # stretch the video to real time
-            factor = sum(e.steps for e in scored) / rules.DECISIONS_PER_SECOND / max(self.clock() - rec["t0"], 1e-6)
-            if _recorder_call(lambda: recorder.retime(factor), False):
-                video.seconds = round(video.seconds * factor, 1)
+        if video.ok and scored:                            # stretch the video to game time
+            record.retime_to_game(recorder, video, sum(e.steps for e in scored), self.clock() - rec["t0"],
+                                  rules.DECISIONS_PER_SECOND)
         if not scored:
             self._log(job, "no episode could be played: " + "; ".join(infra_errors[-3:]))
             return {"status": "failed", "message": INFRA + " (the game could not play an episode)"}

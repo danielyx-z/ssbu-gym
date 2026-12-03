@@ -48,7 +48,7 @@ from ssbu_gym import duel, launch, submission
 
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus, fight is on
     policy = submission.load_policy("example_submissions/bot_dk_bc")
-    d = game.make_duel((policy, duel.CPU(7)))           # one game: 3 stocks, 3 minutes
+    d = game.make_duel((policy, duel.CPU(7)))           # one game: 3 stocks, 5 minutes
     d.reset(seed=0)
     while True:
         r = d.step()
@@ -67,7 +67,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus,
   `launch.duel_match(p1, p2)` picks the fighters.
 * The match string carries the game's wide internal rule (`rules.MATCH_RULES`, 255 stocks / 999 minutes) so the game never
   ends the fight itself and the in-fight reset between games keeps working. The HUD therefore shows 255. The arena enforces
-  the tournament's 3 stocks / 3 minutes.
+  the tournament's 3 stocks / 5 minutes.
 * One launch gives a fighter about 100 deaths: the game's wide stock count runs down across resets, and at 0 the game ends
   its fight and refuses every further reset. `make_env` / `make_duel` restart a worn-out game before making the next
   env/Duel; `TrainEnv.reset()` does the same for training. Code that keeps one env or `Duel` for many games checks
@@ -76,7 +76,7 @@ with launch.Game(launch.SOLO_MATCH, speed=4) as game:   # game + reader + menus,
   CPU takes `(policy, CPU(n))`; a two-human game takes two policies.
 * `match.play_match(a, b, make, episodes=N)` runs a series and decides the match (game points, then the tiebreak score).
   `make` is called once per episode with the pair of players:
-  `lambda players: game.make_duel(players, max_steps=5400)`.
+  `lambda players: game.make_duel(players, max_steps=9000)`.
 
 What a `Duel` does each decision: build your ego-relative state, call `policy.act`, write the action to your pad, advance
 the game exactly 2 frames, update the score. A decision slower than `decision_timeout` (0.25 s by default) is replaced by a
@@ -107,7 +107,7 @@ at once.
 
 ```python
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:
-    env = game.make_env(max_steps=5400)
+    env = game.make_env(max_steps=9000)
     obs, info = env.reset(seed=0)
     obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
     env.close()
@@ -182,7 +182,7 @@ own `userdata=` folder is left alone unless `SSBU_SAVE_TARGET` is set. In Docker
 * The CPU keeps AI state across rematches and is **not reproducible**; CPU results are samples. Two policies with the same
   seed and seats usually repeat decision for decision, but a launch right after a rebuild can deviate by a frame, and a
   different seed plays differently after the first hit.
-* The HUD shows the game's wide rule (255 stocks / 999 minutes). The arena enforces 3 stocks / 3 minutes in Python.
+* The HUD shows the game's wide rule (255 stocks / 999 minutes). The arena enforces 3 stocks / 5 minutes in Python.
 * Stored resources are mapped for Donkey Kong, Samus, Sheik, R.O.B. and Cloud; other fighters return an empty dict.
   Hurtboxes, move staling, grab escape progress and the stored resources of other fighters are not available.
 * The 112-value `obs` does not include projectiles, hitboxes, shield health or resources; they are in `state` (see

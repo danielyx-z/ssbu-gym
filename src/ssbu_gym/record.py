@@ -22,17 +22,17 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-MAX_SECONDS = 180                  # the whole of a full 3-minute game
+MAX_SECONDS = 300                  # the whole of a full 5-minute game
 SAFETY_SECONDS = 5                 # ffmpeg's own hard stop (-t) is the limit plus this
-MAX_BYTES = 50 * 1024 * 1024       # ffmpeg stops writing there (-fs); a bigger file is discarded (60 s is a few MB)
+MAX_BYTES = 90 * 1024 * 1024       # ffmpeg stops writing there (-fs); a bigger file is discarded (worst case ~69 MB)
 FALLBACK_REGION = (0, 0, 1280, 720)    # (x, y, width, height) when the window cannot be located
 # Smallish on purpose (the default window is 960x540): constant quality 30 under a 1.8 Mbit/s ceiling, at most ~13 MB
-# a minute.  A full 3-minute game is at most ~42 MB and cannot run into MAX_BYTES.
+# a minute.  A full 5-minute game is at most ~69 MB and cannot run into MAX_BYTES (90 MB).
 CAP = ["-maxrate", "1800k", "-bufsize", "3600k"]
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "30", *CAP]
 NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "30", "-b:v", "0", *CAP]
-# --hd: 1280x720 at quality 24 under 3 Mbit/s: at most ~22 MB a minute, a full game ~70 MB (HD_MAX_BYTES)
-HD_MAX_BYTES = 100 * 1024 * 1024
+# --hd: 1280x720 at quality 24 under 3 Mbit/s: at most ~22 MB a minute, a full 5-minute game ~115 MB (HD_MAX_BYTES)
+HD_MAX_BYTES = 140 * 1024 * 1024
 HD_CAP = ["-maxrate", "3M", "-bufsize", "6M"]
 HD_X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24", *HD_CAP]
 HD_NVENC = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "24", "-b:v", "0", *HD_CAP]
@@ -277,3 +277,47 @@ class Recorder:
                 os.unlink(p)
             except OSError:
                 pass
+
+
+def start_at_first_reset(duel, recorder: Recorder, state: dict, *, clock: Callable[[], float] = time.monotonic,
+                         start: Callable[[], bool] | None = None,
+                         on_start: Callable[[], None] | None = None) -> None:
+    """Make ``recorder`` start when ``duel.reset()`` is first called.
+
+    ``state`` is updated with ``"tried"`` (``recorder.start`` was called), ``"on"`` (it returned
+    true) and ``"t0"`` (the wall-clock time it started), the shape ``runner._play`` uses.  A
+    recorder problem must not break the game: pass a ``start`` that catches its exceptions.
+    """
+    reset = duel.reset
+    start = start or recorder.start
+
+    def first_reset(*args, **kwargs):
+        out = reset(*args, **kwargs)
+        duel.reset = reset
+        if not state.get("tried"):
+            state["tried"] = True
+            if on_start is not None:
+                on_start()
+            state["on"] = start()
+            state["t0"] = clock()
+        return out
+
+    duel.reset = first_reset
+
+
+def retime_to_game(recorder: Recorder, video: RecordResult, decisions: int, elapsed: float,
+                   decisions_per_second: int = 30) -> bool:
+    """Stretch ``video`` so ``decisions`` look like game time (the game runs faster than real time).
+
+    ``elapsed`` is the wall-clock time since the first reset.  A failure keeps the original file
+    and returns false; the caller only warns."""
+    if not video.ok or elapsed <= 0:
+        return False
+    factor = float(decisions) / float(decisions_per_second) / float(elapsed)
+    try:
+        if not recorder.retime(factor):
+            return False
+    except Exception:                                      # noqa: BLE001
+        return False
+    video.seconds = round(video.seconds * factor, 1)
+    return True

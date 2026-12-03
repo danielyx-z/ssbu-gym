@@ -28,7 +28,7 @@ from ssbu_gym.memory.memapi import nested_pid
 from ssbu_gym import rules
 
 #: One player against the CPU (player 2 is the CPU, level in ``cpu=``).  The tournament rules are 3 stocks and
-#: 3 minutes (``ssbu_gym.rules``), enforced in Python; the match string carries the game's wide internal rule
+#: 5 minutes (``ssbu_gym.rules``), enforced in Python; the match string carries the game's wide internal rule
 #: (``rules.MATCH_RULES``), because the game ending its own fight blocks the in-fight reset between games.
 SOLO_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=cpu,cpu=7,stage=end,players=2,"
               f"{rules.MATCH_RULES},items=off,hazards=off")
@@ -55,7 +55,7 @@ def duel_match(p1: str = "donkey", p2: str = "donkey") -> str:
 
 
 #: Two pads: both players are driven from the pads block.  The match string carries the game's wide internal
-#: rule (``rules.MATCH_RULES``); 3 stocks and 3 minutes are enforced by the arena, see ``ssbu_gym.rules``.
+#: rule (``rules.MATCH_RULES``); 3 stocks and 5 minutes are enforced by the arena, see ``ssbu_gym.rules``.
 DUEL_MATCH = ("p1=donkey,p1=human,p2=donkey,p2=human,stage=end,players=2,"
               f"{rules.MATCH_RULES},items=off,hazards=off")
 
@@ -225,7 +225,8 @@ def _select_steps(humans: int) -> list:
 def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0,
                timeout: float = 120.0, player: int = 0, humans: int = 1,
                log: Callable[[str], None] = print,
-               game_log: str | None = None, extra_a: int = 0) -> bool:
+               game_log: str | None = None, extra_a: int = 0,
+               alive: Callable[[], bool] | None = None) -> bool:
     """Press through the menus with ``player``'s pad until the fight is on.
 
     The character select is recognised from the game log (``game_log``), so the
@@ -234,6 +235,8 @@ def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0
     ``extra_a``: that many more A presses, 3 s apart, after the log first shows the select marker and before
     the first hand movement, for a setup where the marker is printed while the rules screen is still loading
     (rules -> stage select -> character select: 2).
+
+    ``alive``: the walk gives up as soon as this says the game has exited, instead of pressing until ``timeout``.
     """
     scale = 1.0 / max(1.0, float(speed))
     t0 = time.monotonic()
@@ -248,6 +251,9 @@ def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0
 
     phase_b_passes = 0
     while time.monotonic() - t0 < timeout:
+        if alive is not None and not alive():
+            log(f"menu walk: the game exited after {time.monotonic() - t0:.0f}s")
+            return False
         if fight_is_on(reader):
             t_on = time.monotonic()
             # the snapshot says "fight" while the intro still runs; the runtime only accepts a
@@ -282,6 +288,12 @@ def walk_menus(pads: PadsBlock, reader: RawSnapshotReader, *, speed: float = 1.0
         if phase_b_passes % 3 == 0:
             log(f"menu walk: select pass {phase_b_passes} did not reach the fight")
     return fight_is_on(reader)
+
+
+def fatal_line(log_text: str) -> str:
+    """The last ``FATAL`` line of a game log (e.g. the GPU ran out of memory), or ''."""
+    found = [ln.strip() for ln in log_text.splitlines() if "FATAL" in ln]
+    return found[-1][:200] if found else ""
 
 
 class PadAdapter:
@@ -483,19 +495,26 @@ class Game:
                     if not bad and not wrong:
                         return self
                     last = wrong or f"pad {bad} does not move its fighter"
-                    try:
-                        import shutil
-                        shutil.copy(os.path.join(self.log_dir, "game.log"),
-                                    os.path.join(self.log_dir, f"dead_pad_{int(time.time())}.log"))
-                    except OSError:
-                        pass
                 else:
                     last = "the menu walk did not reach the fight"
             except LaunchError as exc:
                 last = str(exc)
+            fatal = fatal_line(self._log_text())
+            if fatal:
+                last += f" (the game said: {fatal})"
             self.log(f"attempt {n} failed: {last}")
+            self._keep_log()
         self.stop()
         raise LaunchError(f"could not start a fight after {attempts} attempts: {last}")
+
+    def _keep_log(self) -> None:
+        """Keep a failed launch's game log: the next attempt overwrites ``game.log``."""
+        import shutil
+        try:
+            shutil.copy(os.path.join(self.log_dir, "game.log"),
+                        os.path.join(self.log_dir, f"failed_launch_{int(time.time())}.log"))
+        except OSError:
+            pass
 
     def _game_pid(self) -> int | None:
         pids = game_pids()
@@ -582,7 +601,8 @@ class Game:
             raise LaunchError("SSBU_MENU_EXTRA_A must be a whole number") from None
         return walk_menus(self.pads, self.reader, speed=speed, timeout=timeout, extra_a=extra_a,
                           humans=1 if (self.backend == "pads" or "p2=cpu" in self.match) else 2, log=self.log,
-                          game_log=os.path.join(self.log_dir, "game.log"))
+                          game_log=os.path.join(self.log_dir, "game.log"),
+                          alive=lambda: self._game is None or self._game.poll() is None)
 
     def make_env(self, *, seed: int = 0, max_steps: int = rules.GAME_STEPS, frame_skip: int = rules.FRAME_SKIP,
                  **env_kwargs):
@@ -592,7 +612,7 @@ class Game:
         RNG, so the same seed gives the same first observation.  One step is ``frame_skip`` game frames.
         An episode is one game of the tournament rules: it ends when a fighter loses its 3rd stock
         (``end_reason == "stocks"``, counted from deaths; ``stocks=None`` turns it off) or after
-        ``max_steps`` decisions (the 3-minute clock).  Close the env before making another one on the same game.
+        ``max_steps`` decisions (the 5-minute clock).  Close the env before making another one on the same game.
         """
         from ssbu_gym.env.gym_env import SSBUGymEnv
         if "p2=cpu" not in self.match:
@@ -614,7 +634,7 @@ class Game:
                   objects_enabled: bool = os.environ.get("SSBU_GYM_NO_OBJECTS") != "1",
                   **env_kwargs):
         """A lockstep :class:`~ssbu_gym.duel.Duel` on this game: one episode is one game of the rules
-        (``stocks`` stocks, ``max_steps`` decisions on the clock; defaults 3 and 5400 = 3 minutes).
+        (``stocks`` stocks, ``max_steps`` decisions on the clock; defaults 3 and 9000 = 5 minutes).
 
         ``players`` is ``(player0, player1)``: each a policy or ``CPU(level)``.
         A decision is ``frame_skip`` game frames (2 = 30 per second of game time).

@@ -28,7 +28,7 @@ STATE: dict[str, str] = {
     "score": "this game so far, from your side: dealt, taken, kos, deaths, score (the tiebreak: dealt - taken + "
              "500 * (kos - deaths)), stocks_left, percent",
     "step": "decisions taken so far in this game",
-    "max_steps": "decisions on the game clock (5400 = 3 minutes; None: no limit)",
+    "max_steps": "decisions on the game clock (9000 = 5 minutes; None: no limit)",
     "time_left": "decisions left on the game clock: max_steps - step (None: no limit)",
 }
 

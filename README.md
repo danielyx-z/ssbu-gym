@@ -53,7 +53,7 @@ ssbu-arena submit mybot --opponent cpu:9:pikachu --seconds 30 --hd
 ```
 
 * `--opponent cpu:LEVEL:FIGHTER`: LEVEL is 1 to 9. The default is a level 7 Donkey Kong.
-* `--seconds`: a shorter game, 5 to 180. The default is the full 3 minutes.
+* `--seconds`: a shorter game, 5 to 300. The default is the full 5 minutes.
 * `--hd`: 1280x720 video instead of 960x540.
 
 The server is for testing. Games there don't count for ranking.
@@ -93,7 +93,7 @@ Any fighter that isn't DLC, except Ice Climbers, Pokémon Trainer and the Mii Fi
 
 * Any fighter from the list above
 * Final Destination, no items
-* 3 stocks or 3 minutes
+* 3 stocks or 5 minutes
 * Your bot has 250 ms to answer each time
 * You can't see which buttons your opponent is pressing
 
@@ -133,7 +133,7 @@ The save file the game needs is included.
 | `src/` | the code |
 | `runtime/` | patches for ssbu-recomp, the save file, the tournament versions |
 | `tools/` | small helper scripts |
-| `docs/` | [quickstart](docs/QUICKSTART.md), [submissions](docs/SUBMISSION.md), [training](docs/TRAINING.md), [how it works and troubleshooting](docs/ENVIRONMENT.md), [the server](docs/HOSTED.md), [Docker](docs/DOCKER.md) |
+| `docs/` | [quickstart](docs/QUICKSTART.md), [submissions](docs/SUBMISSION.md), [training](docs/TRAINING.md), [how it works and troubleshooting](docs/ENVIRONMENT.md), [the server](docs/HOSTED.md), [Docker](docs/DOCKER.md), [running a tournament](docs/TOURNAMENT.md) |
 
 ## Licence
 

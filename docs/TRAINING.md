@@ -10,8 +10,8 @@ torch; it runs your exported weights with numpy.
   [`docs/ENVIRONMENT.md`](ENVIRONMENT.md). No game files are distributed.
 * One game per machine. `launch.Game` stops any host game it finds and uses fixed files in `/dev/shm`; do not run two
   training jobs at once.
-* At speed 4 the game is the bottleneck, not the network. A full 5400-decision game takes on the order of a minute or two,
-  depending on the machine and policy. Shorter `max_steps` values are fine for training (the tournament uses 5400).
+* At speed 4 the game is the bottleneck, not the network. A full 9000-decision game takes on the order of two minutes,
+  depending on the machine and policy. Shorter `max_steps` values are fine for training (the tournament uses 9000).
 
 ## 2. Train with `make_train_env`
 
@@ -19,7 +19,7 @@ torch; it runs your exported weights with numpy.
 from ssbu_gym import launch
 
 with launch.Game(launch.SOLO_MATCH, speed=4) as game:       # you (player 1) against a level-7 CPU
-    env = game.make_train_env(max_steps=5400)                # a gymnasium.Env
+    env = game.make_train_env(max_steps=9000)                # a gymnasium.Env
     obs, info = env.reset(seed=0)
     while True:
         action = env.action_space.sample()                   # replace with your policy
@@ -89,7 +89,7 @@ Both fighters default to Donkey Kong. Pick fighters in the match string:
 
 ```python
 with launch.Game(launch.solo_match(7, "samus", "mario"), speed=4) as game:
-    env = game.make_train_env(max_steps=5400)   # you are Samus, the level-7 CPU is Mario
+    env = game.make_train_env(max_steps=9000)   # you are Samus, the level-7 CPU is Mario
 ```
 
 `launch.solo_match(level, p1, p2)` and `launch.duel_match(p1, p2)` take any names in `rules.CHARACTERS`. The character is
@@ -102,7 +102,7 @@ Start a two-human game and pass the opponent policy:
 
 ```python
 with launch.Game(launch.duel_match("donkey", "mario"), speed=4) as game:
-    env = game.make_train_env(opponent=my_opponent_policy, max_steps=5400)
+    env = game.make_train_env(opponent=my_opponent_policy, max_steps=9000)
 ```
 
 You are player 1; `opponent` is player 2. The opponent can be any object with `reset()` and `act(state)`. For evaluation

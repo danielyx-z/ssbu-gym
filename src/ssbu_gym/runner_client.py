@@ -20,7 +20,7 @@ from typing import Callable
 from ssbu_gym import participant
 
 EXIT_OK, EXIT_BAD_SUBMISSION, EXIT_BAD_SETUP, EXIT_INCOMPLETE = 0, 1, 2, 3
-MAX_DOWNLOAD = 150 << 20
+MAX_DOWNLOAD = 200 << 20            # a 5-minute HD video is at most 140 MB
 
 #: The organiser's hosted test service.  ``--server`` or ``SSBU_RUNNER_URL`` replaces it.
 DEFAULT_SERVER = "https://ssbu.yuxuanz.xyz"
@@ -164,7 +164,7 @@ def upload(base: str, zip_path: str, token: str | None, opponent: str | None = N
     return _json(status, headers, body)
 
 
-def wait(base: str, job: str, token: str | None, *, timeout: float = 1800.0, first: float = 2.0,
+def wait(base: str, job: str, token: str | None, *, timeout: float = 2400.0, first: float = 2.0,
          longest: float = 10.0, say: Callable[[str], None] = print,
          sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> dict:
     """Poll until the job is finished (backing off); ``ClientError`` after ``timeout`` seconds."""
@@ -187,7 +187,7 @@ def wait(base: str, job: str, token: str | None, *, timeout: float = 1800.0, fir
 def download(base: str, job: str, token: str | None, name: str, out_dir: str) -> str:
     path = os.path.join(out_dir, name)
     with open(path + ".part", "wb") as f:
-        status, headers, body = request(base, "GET", f"/jobs/{job}/{name}", token, sink=f, timeout=60.0)
+        status, headers, body = request(base, "GET", f"/jobs/{job}/{name}", token, sink=f, timeout=300.0)
     if status != 200:
         os.unlink(path + ".part")
         raise ClientError(_explain(status, body, headers))
@@ -247,7 +247,7 @@ def summarize(result: dict, video: str | None, say: Callable[[str], None] = prin
 
 
 def submit(target: str, server: str, token: str | None, *, wait_for: bool = False, out: str | None = None,
-           timeout: float = 1800.0, opponent: str | None = None, seconds: int | None = None, hd: bool = False,
+           timeout: float = 2400.0, opponent: str | None = None, seconds: int | None = None, hd: bool = False,
            say: Callable[[str], None] = print) -> int:
     """The whole ``ssbu-arena submit`` command; returns the process exit code.  A waited-for run keeps what it printed
     as ``submit.log`` in its results folder (``results/job_<id>/`` when the match gave no result)."""

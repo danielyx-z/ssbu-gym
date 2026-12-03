@@ -11,9 +11,9 @@
  "binary_sha256": "f9b3d109ca3fe0cf97e889528951b09d822bcfb78880b2e2eb4afcf76428a1b4",
  "settings": {
   "frame_skip": 2,
-  "episode_decisions": 5400,
+  "episode_decisions": 9000,
   "stocks": 3,
-  "minutes": 3,
+  "minutes": 5,
   "solo_match": "p1=donkey,p1=human,p2=donkey,p2=cpu,cpu=7,stage=end,players=2,stock=255,time=999,items=off,hazards=off",
   "duel_match": "p1=donkey,p1=human,p2=donkey,p2=human,stage=end,players=2,stock=255,time=999,items=off,hazards=off",
   "speed": 4,

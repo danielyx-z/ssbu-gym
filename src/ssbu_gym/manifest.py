@@ -7,7 +7,7 @@ It records the game version, the upstream ssbu-recomp commit and the hash of its
 ``runtime/`` tree (the part this project patches), the hash of the built binary,
 the ``main.elf`` hash (your own dump: contestants must have the same game
 version, which the hash proves without sharing the file), the ssbu-gym version, the Python / numpy / gymnasium versions (a warning if they differ),
-and the match settings (stage, characters, decision length, the 3-stock / 3-minute rule, the scoring).
+and the match settings (stage, characters, decision length, the 3-stock / 5-minute rule, the scoring).
 ``check`` lists every difference; a built binary may differ between machines, so
 that one is only a warning.
 """

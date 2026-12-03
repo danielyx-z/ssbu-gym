@@ -335,12 +335,12 @@ class AdmissionTest(unittest.TestCase):
             with self.subTest(**kw), self.assertRaises(runner.RunnerError):
                 runner.Config(**kw)
 
-    def test_defaults_fit_the_three_stock_three_minute_rules(self):
+    def test_defaults_fit_the_three_stock_five_minute_rules(self):
         from ssbu_gym import rules
         c = runner.Config(spool=tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, c.spool, True)
         self.assertEqual((c.episodes, c.steps, c.max_match_seconds, c.job_timeout, c.max_video_seconds),
-                         (1, rules.GAME_STEPS, 300.0, 600.0, 180.0))
+                         (1, rules.GAME_STEPS, 600.0, 900.0, 300.0))
         full_game = rules.GAME_STEPS / 90.0 + 3.0               # ~90 decisions/s at speed 4, plus the reset
         self.assertGreaterEqual(c.max_match_seconds, c.episodes * full_game * 1.4)   # the full games, with slack
         self.assertGreaterEqual(c.job_timeout, c.startup_timeout + c.max_match_seconds)
@@ -362,7 +362,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(res["format"], arena.RESULT_FORMAT)
         self.assertEqual(res["hosted"], {"job": job.id, "sha256": job.sha256, "time_capped": False, "video": True,
                                          "video_reason": "", "video_seconds": 60.0,
-                                         "video_truncated": True, "max_match_seconds": 300.0})
+                                         "video_truncated": True, "max_match_seconds": 600.0})
         self.assertGreater(r.retimed, 0)
         self.assertTrue(res["complete"])
         self.assertEqual(res["summary"]["faults"], {"a": 0, "b": 0})
@@ -916,12 +916,12 @@ class HttpTest(unittest.TestCase):
         self.assertTrue(self.svc._jobs[json.loads(body)["job"]].hd)
 
     def test_a_shorter_game_can_be_asked_for_up_to_the_full_length(self):
-        self.up(steps=5400)
-        for bad in ("4", "181", "abc", "-5", "1e3", "0"):
+        self.up(steps=9000)
+        for bad in ("4", "301", "abc", "-5", "1e3", "0"):
             with self.subTest(bad):
                 status, _, body = self.post(policy_zip("x=1", version="1"), **{"X-Seconds": bad})
                 self.assertEqual(status, 400)
-                self.assertIn("from 5 to 180", json.loads(body)["error"])
+                self.assertIn("from 5 to 300", json.loads(body)["error"])
         status, _, body = self.post(policy_zip("x=1", version="1"), **{"X-Seconds": "30"})
         self.assertEqual(status, 202)
         self.assertEqual(self.svc._jobs[json.loads(body)["job"]].steps, 900)         # 30 s x 30 decisions
@@ -1004,7 +1004,7 @@ class HttpTest(unittest.TestCase):
             a = ap.parse_args(["serve"])
             self.assertEqual((a.spool, a.lock, a.host, a.port, a.token_file),
                              ("/data", "/lock/game.lock", "0.0.0.0", 9001, "/run/tokens"))
-            self.assertEqual((a.max_video_seconds, a.max_spool_gb, a.max_match_seconds), (180, 5, 300))
+            self.assertEqual((a.max_video_seconds, a.max_spool_gb, a.max_match_seconds), (300, 5, 600))
             self.assertEqual(ap.parse_args(["serve", "--port", "1"]).port, 1)       # a flag wins
 
     def test_range_parsing(self):
