@@ -43,8 +43,11 @@ ssbu-arena submit mybot    # plays one game on our server and saves the video in
 **4. Send it in**
 
 ```bash
-ssbu-arena pack mybot      # makes the zip file you hand in
+ssbu-arena pack mybot      # makes your zip file
 ```
+
+Post that zip in the tournament Discord channel before the deadline. You hand in **one final bot**. Test it as often as
+you like before that.
 
 ### Options for `submit`
 
@@ -95,6 +98,8 @@ Any fighter that isn't DLC, except Ice Climbers, Pokémon Trainer and the Mii Fi
 * Final Destination, no items
 * 3 stocks or 5 minutes
 * Your bot has 250 ms to answer each time
+* Your bot can only use numpy (and Python's standard library). Train with whatever you like, then export the weights to
+  numpy: [how](docs/TRAINING.md)
 * You can't see which buttons your opponent is pressing
 
 More: [`docs/SUBMISSION.md`](docs/SUBMISSION.md). Everything your bot can see: [`docs/STATES.md`](docs/STATES.md).

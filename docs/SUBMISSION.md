@@ -119,7 +119,7 @@ These are the current defaults; the host may change them and says so in the even
 | Decision budget | 250 ms per `act()`. A late decision is replaced by a neutral action and counted. More than 10% of a game's clock (900 of 9000 decisions) late is a fault |
 | Game length | at most 9000 decisions (the 5-minute clock); less when a fighter loses its 3rd stock. `ssbu-arena run --steps` changes the clock for testing (the result then says `"standard": false`); the tournament manifest pins 9000 |
 | Size | 200 MB, 5000 files |
-| Dependencies | numpy and ssbu-gym are present. Anything else must be in your zip. `requires` is informational for now: nothing installs packages for you |
+| Dependencies | numpy, ssbu-gym and the Python standard library. No torch or other libraries; your own `.py` files and weights go in the zip. `requires` is informational: nothing installs packages for you |
 | Network and files | the tournament runs your policy in a separate sandboxed process (`ssbu_gym.sandbox`: Landlock + seccomp, Linux 6.7+). It can read only its own submission folder and Python's libraries; it cannot write files, open sockets, read `/dev/shm` or other processes' memory, or exec. Memory is capped (4 GB) and each call has a hard 10 s limit |
 
 `check` measures your decision time. Aim for under 10 ms.
